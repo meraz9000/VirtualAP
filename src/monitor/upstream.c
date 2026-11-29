@@ -92,10 +92,9 @@ static void ipv6_apply(struct nl *nl, const struct vap_opts *o,
   pidfile_kill(DNSMASQ_PID, "dnsmasq");
   struct ra ra = {r->v6.prefix, r->v6.gw, r->v6.mode == V6_SHARED};
   dnsmasq_start(&r->net, o->dns_servers, r->v6.mode ? &ra : NULL);
-  /* The TTL fix names the IPv6 source prefix, which just changed. A kernel that
-   * refused it at the start refuses it again here, quietly: the start said
-   * so already. */
-  if (!strcmp(o->ttl_fix, "1"))
+  /* The TTL fix names the IPv6 source prefix, which just changed. When the
+   * eBPF filter on ap0 is active it is prefix-independent and stays intact. */
+  if (!strcmp(o->ttl_fix, "1") && !bpf_ttl_present(AP_IFACE))
     ttl_refresh(r->net.net, r->v6.mode ? r->v6.net : NULL);
 }
 

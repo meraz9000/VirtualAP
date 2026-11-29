@@ -210,4 +210,12 @@ int upstream_resolve(struct nl *nl, const char *want, struct upstream *up);
  * upstream is the CLAT interface v4-<iface>, which carries no IPv6. */
 const char *upstream_v6_iface(const struct upstream *up);
 
+/* bpf_ttl.c: eBPF tc cls_bpf fallback for kernels without xt_HL (stock GKI).
+ * Attached on ap0 ingress, rewriting IPv4 TTL and IPv6 Hop Limit to target
+ * (64 + hops) so forwarded packets leave the phone with 64. */
+bool bpf_ttl_supported(void);
+int bpf_ttl_apply(const char *ifname, uint8_t target);
+bool bpf_ttl_present(const char *ifname);
+void bpf_ttl_clear(const char *ifname);
+
 #endif

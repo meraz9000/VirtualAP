@@ -88,8 +88,11 @@ void ap_plan_radio(const struct vap_opts *o, struct plan *p);
 int ap_state_save(struct state *st, const struct vap_opts *o,
                   const struct plan *p, const struct subnet *net);
 /* The TTL fix as -T asks, cleared first so turning it off takes effect on a
- * restart. src4 and src6 (or NULL) are the forwarded traffic's sources. */
-void ap_ttl(const struct vap_opts *o, const char *src4, const char *src6);
+ * restart. src4 and src6 (or NULL) are the forwarded traffic's sources; hops
+ * is how many routers decrement the packet before it leaves the phone (1 in
+ * routed mode, 2 in managed mode), used by the eBPF fallback on ap0 ingress. */
+void ap_ttl(const struct vap_opts *o, const char *src4, const char *src6,
+            uint8_t hops);
 
 /* SIGINT and SIGTERM are held for the whole start and looked at between
  * steps, so a start told to stop always tears down and never leaves

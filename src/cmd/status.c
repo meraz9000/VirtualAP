@@ -200,7 +200,7 @@ int cmd_caps(struct vap_opts *o) {
   wifi_mac(o->phy_iface, mac);
   printf("ht40=%d\n", phy.band[BAND_5].ht40);
   printf("vht=%d\n", phy.band[BAND_5].vht);
-  printf("ttl=%d\n", ttl_supported());
+  printf("ttl=%d\n", ttl_supported() || bpf_ttl_supported());
   printf("mac=%s\n", mac);
   return 0;
 }

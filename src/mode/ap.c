@@ -391,17 +391,25 @@ int ap_state_save(struct state *st, const struct vap_opts *o,
   return 0;
 }
 
-void ap_ttl(const struct vap_opts *o, const char *src4, const char *src6) {
-  /* ttl_apply clears first itself. */
+void ap_ttl(const struct vap_opts *o, const char *src4, const char *src6,
+            uint8_t hops) {
+  /* Both paths cleared first so turning it off takes effect on a restart. */
   if (strcmp(o->ttl_fix, "1")) {
     ttl_clear();
+    bpf_ttl_clear(AP_IFACE);
     return;
   }
-  if (ttl_apply(src4, src6) == 0)
-    vap_log("  TTL fix : forwarded packets leave with TTL 64");
-  else
-    vap_warn("TTL fix is not available: the kernel or iptables lacks the "
-             "TTL target. Continuing without it.");
+  bpf_ttl_clear(AP_IFACE);
+  if (ttl_apply(src4, src6) == 0) {
+    vap_log("  TTL fix : forwarded packets leave with TTL 64 (iptables)");
+    return;
+  }
+  if (bpf_ttl_apply(AP_IFACE, (uint8_t)(64 + hops)) == 0) {
+    vap_log("  TTL fix : forwarded packets leave with TTL 64 (eBPF)");
+    return;
+  }
+  vap_warn("TTL fix is not available: the kernel lacks both xt_HL and eBPF "
+           "tc cls_bpf. Continuing without it.");
 }
 
 void ap_hold_signals(void) {

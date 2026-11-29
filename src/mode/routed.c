@@ -173,6 +173,7 @@ void routed_teardown(const struct vap_opts *o) {
   vap_log("Bringing down %s and reverting settings...", AP_IFACE);
   ap_daemons_stop();
   ttl_clear();
+  bpf_ttl_clear(AP_IFACE);
   struct nl nl;
   if (nl_open(&nl) == 0) {
     rules_del(&nl, AF_INET);
@@ -244,7 +245,7 @@ int routed_start(struct vap_opts *o, const struct subnet *lan,
   else
     vap_log("  IPv6    : off");
 
-  ap_ttl(o, net.net, v6.mode ? v6.net : NULL);
+  ap_ttl(o, net.net, v6.mode ? v6.net : NULL, 1);
   /* A stop that came during the last steps is still a stop. */
   if (ap_interrupted()) {
     routed_teardown(o);

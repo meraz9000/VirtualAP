@@ -433,6 +433,19 @@ proxy:
   CHECK(neigh_proxy(&nl, false, "2001:db8:1:2::5", "vt-p") == 0);
   CHECK(neigh_proxy(&nl, false, "2001:db8:1:2::5", "vt-p") == 0);
 
+  /* eBPF TTL/HopLimit filter attach and teardown, where the kernel allows it. */
+  if (bpf_ttl_supported()) {
+    CHECK(!bpf_ttl_present("vt-p"));
+    CHECK(bpf_ttl_apply("vt-p", 65) == 0);
+    CHECK(bpf_ttl_present("vt-p"));
+    CHECK(bpf_ttl_apply("vt-p", 66) == 0);
+    CHECK(bpf_ttl_present("vt-p"));
+    bpf_ttl_clear("vt-p");
+    CHECK(!bpf_ttl_present("vt-p"));
+  } else {
+    fprintf(stderr, "check: no BPF_PROG_TYPE_SCHED_CLS, bpf_ttl skipped\n");
+  }
+
   CHECK(link_del(&nl, "vt-h") == 0 && link_del(&nl, "vt-h") == 0);
   CHECK(if_nametoindex("vt-p") == 0);
   CHECK(link_del(&nl, "vt-br0") == 0);
