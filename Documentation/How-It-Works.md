@@ -34,7 +34,7 @@ On Auto the upstream is the first of these whose interface is up: Android's netd
 default-network rule, the network that has internet right now, read from the kernel's rule
 list, the form Android 15 writes it in (a uid range over every uid) included; the main
 table's default route, for ROMs that populate it; a scan of the known uplink names (`wlan*`,
-`eth*`, `v4-*`, `rmnet*`, `*ccmni*`), IPv4 only because the always-up IMS bearer matches them
+`eth*`, `v4-*`, `rmnet*`, `*ccmni*`, `wwan*`), IPv4 only because the always-up IMS bearer matches them
 over IPv6. IPv4 goes through all three before IPv6 is tried. Hotspot, tether and VPN
 interfaces are never picked on Auto. `-o` turns all of that off and takes a comma-separated
 list in priority order instead, with no excludes: the first entry that is up and has a route
@@ -70,12 +70,14 @@ out only ULAs leaves the AP IPv4-only. There are two ways to give it, tried in t
   (stock GKI ships none) when the upstream holds a global /64. `ap0` takes an EUI-64
   address in it and `dnsmasq` advertises the prefix off-link, so a client sends everything
   to the gateway. Each client address is routed as a /128 to `ap0` and answered for on the
-  upstream with an NDP proxy entry. The monitor finds the addresses by pinging `ff02::1`
-  from `ap0` every 3 seconds, the only thing that reveals them; it accepts only replies to
-  its own echo, never for an address that is the phone's own or a neighbour on the
-  upstream. Rule 7001 blackholes an upstream packet for an address in the /64 no client
-  holds, which on cellular would otherwise bounce until its hop limit died. Without the
-  monitor the prefix is not advertised.
+  upstream with an NDP proxy entry. The monitor finds client addresses both passively, by
+  watching ICMPv6 Neighbor Solicitations (including DAD) and Neighbor Advertisements on `ap0`
+  via an `AF_PACKET` filter for clients that ignore multicast pings (macOS, iOS, Windows), and
+  actively by pinging `ff02::1` from `ap0` every 3 seconds; it accepts only addresses inside
+  the shared /64 that are neither the phone's own nor a neighbour on the upstream. Rule 7001
+  blackholes an upstream packet for an address in the /64 no client holds, which on cellular
+  would otherwise bounce until its hop limit died. Without the monitor the prefix is not
+  advertised.
 
 Both add rule 7002, which gives the phone's own packets to a client's link-local address a
 route: Android files an interface's own routes in a table no rule reads, and `dnsmasq`'s
@@ -157,12 +159,15 @@ still in the namespace it was plugged into.
 ## The TTL fix
 
 With `-T 1`, forwarded packets leave with TTL 64 (hop limit 64 for IPv6), so to the
-operator they look like the phone's own. The rules live in a mangle chain of their own,
-`vap_ttl`, matched on the clients' source subnet in `FORWARD`, which only sees forwarded
-packets after the kernel took its hop off. The backend probes for the kernel's TTL target
-(`CONFIG_NETFILTER_XT_TARGET_HL`) by adding the real rule in a chain nothing jumps to; the
-app greys the option out when the probe fails. These are the only rules still written by
-the `iptables` binary.
+operator they look like the phone's own. When the kernel has `CONFIG_NETFILTER_XT_TARGET_HL`,
+the rules live in a mangle chain of their own, `vap_ttl`, matched on the clients' source
+subnet in `FORWARD`, which only sees forwarded packets after the kernel took its hop off.
+On stock Android GKI kernels that omit `xt_HL`, `virtualap` falls back to a small eBPF
+`cls_bpf` program (`src/net/bpf_ttl.c`) attached to `ap0`'s `clsact` ingress via rtnetlink,
+rewriting unicast IPv4 TTL and IPv6 hop limit to `64 + hops` (65 in routed mode, 66 in
+managed mode) while leaving TTL/hop limit 1 and IPv6 NDP (255) untouched, so forwarded
+packets leave the phone at 64. The backend probes both paths in `caps`; the app greys the
+option out only when neither is available.
 
 ## The radio
 
