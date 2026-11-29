@@ -354,9 +354,9 @@ int netd_default_table(struct nl *nl, int family, int *table) {
 
 /* The only interface families that terminate internet access on Android,
  * highest precedence first: Wi-Fi, ethernet, CLAT, Qualcomm's mobile data,
- * MediaTek's. */
+ * MediaTek's (ccmni and PCIe wwan). */
 static const char *const uplink_patterns[] = {
-    "wlan*", "eth*", "v4-*", "rmnet*", "*ccmni*",
+    "wlan*", "eth*", "v4-*", "rmnet*", "*ccmni*", "wwan*",
 };
 
 /* Never an uplink. swlan, ap, usb, rndis and ncm share the phone's connection
