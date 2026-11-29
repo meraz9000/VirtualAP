@@ -4,9 +4,13 @@
 #include "mode/mode.h"
 
 #include <errno.h>
+#include <linux/filter.h>
 #include <linux/if_addr.h>
+#include <linux/if_ether.h>
+#include <linux/if_packet.h>
 #include <netinet/icmp6.h>
 #include <netinet/in.h>
+#include <netinet/ip6.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -320,8 +324,15 @@ static struct {
 } known[MAX_KNOWN];
 static int nknown;
 static bool full_said;
+static int ping_fd = -1;
 
-void v6disc_reset(void) { nknown = 0; }
+void v6disc_reset(void) {
+  nknown = 0;
+  if (ping_fd >= 0) {
+    close(ping_fd);
+    ping_fd = -1;
+  }
+}
 
 void v6disc_refresh(void) {
   int n = 0;
@@ -334,7 +345,7 @@ void v6disc_refresh(void) {
   full_said = false;
 }
 
-int v6disc_open(const struct v6 *v) {
+static int open_ping_sock(const struct v6 *v, unsigned idx) {
   struct sockaddr_in6 me = {.sin6_family = AF_INET6};
   if (inet_pton(AF_INET6, v->gw, &me.sin6_addr) != 1)
     return -1;
@@ -344,8 +355,6 @@ int v6disc_open(const struct v6 *v) {
     return -1;
   struct icmp6_filter f;
   ICMP6_FILTER_SETBLOCKALL(&f);
-  ICMP6_FILTER_SETPASS(ICMP6_ECHO_REPLY, &f);
-  unsigned idx = if_nametoindex(AP_IFACE);
   int off = 0;
   if (setsockopt(fd, IPPROTO_ICMPV6, ICMP6_FILTER, &f, sizeof(f)) < 0 ||
       setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, AP_IFACE, sizeof(AP_IFACE)) <
@@ -360,7 +369,60 @@ int v6disc_open(const struct v6 *v) {
   return fd;
 }
 
+/* AF_PACKET on ap0 filtered to ICMPv6 Echo Reply, NS and NA: catches clients
+ * that ignore multicast ff02::1 pings (macOS, iOS, Windows) as soon as they
+ * send DAD Neighbor Solicitations or Neighbor Advertisements. */
+int v6disc_open(const struct v6 *v) {
+  unsigned idx = if_nametoindex(AP_IFACE);
+  if (!idx)
+    return -1;
+  if (ping_fd >= 0) {
+    close(ping_fd);
+    ping_fd = -1;
+  }
+  ping_fd = open_ping_sock(v, idx);
+  if (ping_fd < 0)
+    return -1;
+  int fd = socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK,
+                  htons(ETH_P_IPV6));
+  if (fd < 0) {
+    close(ping_fd);
+    ping_fd = -1;
+    return -1;
+  }
+  struct sock_filter code[] = {
+      BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 6),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, IPPROTO_ICMPV6, 0, 5),
+      BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 40),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ICMP6_ECHO_REPLY, 2, 0),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ND_NEIGHBOR_SOLICIT, 1, 0),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ND_NEIGHBOR_ADVERT, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, 128),
+      BPF_STMT(BPF_RET | BPF_K, 0),
+  };
+  struct sock_fprog prog = {
+      .len = (unsigned short)(sizeof(code) / sizeof(code[0])),
+      .filter = code,
+  };
+  struct sockaddr_ll sll = {
+      .sll_family = AF_PACKET,
+      .sll_protocol = htons(ETH_P_IPV6),
+      .sll_ifindex = (int)idx,
+  };
+  if (setsockopt(fd, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof(prog)) < 0 ||
+      bind(fd, (struct sockaddr *)&sll, sizeof(sll)) < 0) {
+    close(fd);
+    close(ping_fd);
+    ping_fd = -1;
+    return -1;
+  }
+  return fd;
+}
+
 void v6disc_ping(int fd) {
+  (void)fd;
+  if (ping_fd < 0)
+    return;
   static uint16_t seq;
   struct icmp6_hdr echo = {.icmp6_type = ICMP6_ECHO_REQUEST};
   echo.icmp6_id = htons(ECHO_ID);
@@ -369,7 +431,7 @@ void v6disc_ping(int fd) {
                              .sin6_scope_id = if_nametoindex(AP_IFACE)};
   inet_pton(AF_INET6, "ff02::1", &all.sin6_addr);
   /* The kernel fills in the ICMPv6 checksum on a raw ICMPv6 socket. */
-  sendto(fd, &echo, sizeof(echo), 0, (struct sockaddr *)&all, sizeof(all));
+  sendto(ping_fd, &echo, sizeof(echo), 0, (struct sockaddr *)&all, sizeof(all));
 }
 
 /* Not a client: ours, or a host the phone already reaches on the upstream
@@ -392,51 +454,79 @@ static bool upstream_side(struct nl *nl, const struct v6 *v,
   return false;
 }
 
+static void record_client(struct nl *nl, const struct v6 *v,
+                          const struct in6_addr *pfx, const struct in6_addr *gw,
+                          const struct in6_addr *a) {
+  /* Inside our /64 and not our own gateway: never proxy anything else. */
+  if (memcmp(a->s6_addr, pfx->s6_addr, 8) || !memcmp(a, gw, sizeof(*gw)))
+    return;
+  int i;
+  for (i = 0; i < nknown && memcmp(&known[i].a, a, sizeof(*a)); i++)
+    ;
+  char text[INET6_ADDRSTRLEN];
+  inet_ntop(AF_INET6, a, text, sizeof(text));
+  if (i < nknown) {
+    /* Re-installed once per refresh: an ap0 that went down and up took
+     * the /128 with it. */
+    if (!known[i].seen) {
+      known[i].seen = true;
+      shared_add_client(nl, text, v->up, false);
+    }
+    return;
+  }
+  if (nknown == MAX_KNOWN) {
+    if (!full_said)
+      vap_warn("IPv6: %d client addresses known, %s waits for the next "
+               "refresh.",
+               MAX_KNOWN, text);
+    full_said = true;
+    return;
+  }
+  if (upstream_side(nl, v, a, text))
+    return;
+  if (shared_add_client(nl, text, v->up, true) == 0) {
+    known[nknown].a = *a;
+    known[nknown++].seen = true;
+    vap_log("IPv6 client %s routed.", text);
+  }
+}
+
 void v6disc_read(int fd, struct nl *nl, const struct v6 *v) {
   struct in6_addr pfx, gw;
   inet_pton(AF_INET6, v->prefix, &pfx);
   inet_pton(AF_INET6, v->gw, &gw);
   for (;;) {
-    struct icmp6_hdr h;
-    struct sockaddr_in6 from;
-    socklen_t len = sizeof(from);
-    ssize_t n = recvfrom(fd, &h, sizeof(h), 0, (struct sockaddr *)&from, &len);
+    unsigned char buf[128];
+    struct sockaddr_ll sll;
+    socklen_t len = sizeof(sll);
+    ssize_t n =
+        recvfrom(fd, buf, sizeof(buf), 0, (struct sockaddr *)&sll, &len);
     if (n < 0)
       return;
-    const struct in6_addr *a = &from.sin6_addr;
-    /* Answers to our own pings only, from inside our /64 (outside means a
-     * client made it up): never proxy anything else. */
-    if (n < (ssize_t)sizeof(h) || ntohs(h.icmp6_id) != ECHO_ID ||
-        memcmp(a->s6_addr, pfx.s6_addr, 8) || !memcmp(a, &gw, sizeof(gw)))
+    if (sll.sll_pkttype == PACKET_OUTGOING ||
+        n < (ssize_t)(sizeof(struct ip6_hdr) + sizeof(struct icmp6_hdr)))
       continue;
-    int i;
-    for (i = 0; i < nknown && memcmp(&known[i].a, a, sizeof(*a)); i++)
-      ;
-    char text[INET6_ADDRSTRLEN];
-    inet_ntop(AF_INET6, a, text, sizeof(text));
-    if (i < nknown) {
-      /* Re-installed once per refresh: an ap0 that went down and up took
-       * the /128 with it. */
-      if (!known[i].seen) {
-        known[i].seen = true;
-        shared_add_client(nl, text, v->up, false);
-      }
+    struct ip6_hdr ip6;
+    struct icmp6_hdr h;
+    memcpy(&ip6, buf, sizeof(ip6));
+    memcpy(&h, buf + sizeof(ip6), sizeof(h));
+    if (ip6.ip6_nxt != IPPROTO_ICMPV6)
       continue;
-    }
-    if (nknown == MAX_KNOWN) {
-      if (!full_said)
-        vap_warn("IPv6: %d client addresses known, %s waits for the next "
-                 "refresh.",
-                 MAX_KNOWN, text);
-      full_said = true;
-      continue;
-    }
-    if (upstream_side(nl, v, a, text))
-      continue;
-    if (shared_add_client(nl, text, v->up, true) == 0) {
-      known[nknown].a = *a;
-      known[nknown++].seen = true;
-      vap_log("IPv6 client %s routed.", text);
+    if (h.icmp6_type == ICMP6_ECHO_REPLY) {
+      if (ntohs(h.icmp6_id) == ECHO_ID)
+        record_client(nl, v, &pfx, &gw, &ip6.ip6_src);
+    } else if (h.icmp6_type == ND_NEIGHBOR_SOLICIT &&
+               n >= (ssize_t)(sizeof(ip6) + sizeof(struct nd_neighbor_solicit))) {
+      struct nd_neighbor_solicit ns;
+      memcpy(&ns, buf + sizeof(ip6), sizeof(ns));
+      record_client(nl, v, &pfx, &gw, &ns.nd_ns_target);
+      record_client(nl, v, &pfx, &gw, &ip6.ip6_src);
+    } else if (h.icmp6_type == ND_NEIGHBOR_ADVERT &&
+               n >= (ssize_t)(sizeof(ip6) + sizeof(struct nd_neighbor_advert))) {
+      struct nd_neighbor_advert na;
+      memcpy(&na, buf + sizeof(ip6), sizeof(na));
+      record_client(nl, v, &pfx, &gw, &na.nd_na_target);
+      record_client(nl, v, &pfx, &gw, &ip6.ip6_src);
     }
   }
 }
