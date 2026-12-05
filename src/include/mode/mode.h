@@ -39,6 +39,7 @@ enum { V6_OFF, V6_NAT66, V6_SHARED };
 
 struct v6 {
   int mode;
+  int table; /* IPv6 upstream routing table (may differ from IPv4 on CLAT) */
   char net[INET6_ADDRSTRLEN + 8]; /* "x::/64" */
   char prefix[INET6_ADDRSTRLEN];  /* "x::", what dnsmasq advertises */
   char gw[INET6_ADDRSTRLEN + 2];  /* ap0's own address in it */

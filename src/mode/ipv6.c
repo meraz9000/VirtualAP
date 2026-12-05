@@ -27,11 +27,11 @@
  * fd76:6170::/32 ("vap"), clear of Droidspaces' fd64:7370::/48, so a
  * container's NAT never collides with ours. */
 
-/* ip6table_nat with MASQUERADE, and an IPv6 default route in the upstream's
- * table to masquerade out of. */
-static bool nat66_possible(struct nl *nl, const struct upstream *up) {
+/* ip6table_nat with MASQUERADE, and an IPv6 default route in the IPv6
+ * upstream's table to masquerade out of. */
+static bool nat66_possible(struct nl *nl, int table) {
   char oif[IF_NAMESIZE];
-  return route_default_oif(nl, AF_INET6, up->table, oif) == 0 &&
+  return table > 0 && route_default_oif(nl, AF_INET6, table, oif) == 0 &&
          ipt_nat_available(AF_INET6);
 }
 
@@ -208,6 +208,7 @@ void ipv6_teardown(struct nl *nl, const struct state *st) {
   const char *up = state_get(st, "ipv6_iface");
   const char *mode = state_get(st, "ipv6_mode");
   rules_del(nl, AF_INET6);
+  ipt_mss_clamp(AF_INET6, AP_IFACE, false);
   ipt_forward_accept(AF_INET6, AP_IFACE, false);
   if (!strcmp(mode, "nat66") && *state_get(st, "ipv6_net"))
     ipt_masquerade(AF_INET6, state_get(st, "ipv6_net"), false);
@@ -259,7 +260,17 @@ const char *ipv6_decide(struct nl *nl, const struct vap_opts *o,
     snprintf(why, sizeof(why), "%s has no global IPv6 address", up6);
     return why;
   }
-  if (nat66_possible(nl, up)) {
+  /* On CLAT networks (v4-wwan2 / v4-rmnetX), IPv4 and IPv6 live in separate
+   * routing tables: resolve up6's own IPv6 table so rule 7010 never points at
+   * the empty IPv4-only CLAT table. */
+  if (route_iface_table(nl, AF_INET6, up6, &v->table) < 0) {
+    if (strcmp(up6, up->iface) != 0 || up->table <= 0) {
+      snprintf(why, sizeof(why), "%s has no IPv6 route table", up6);
+      return why;
+    }
+    v->table = up->table;
+  }
+  if (nat66_possible(nl, v->table)) {
     v->mode = V6_NAT66;
     nat66_prefix(net, v);
     return NULL;
@@ -306,8 +317,11 @@ void ipv6_setup(struct nl *nl, const struct vap_opts *o,
     abort_v6(nl, v, why);
     return;
   }
-  if (ipt_forward_accept(AF_INET6, AP_IFACE, true) < 0)
+  if (ipt_forward_accept(AF_INET6, AP_IFACE, true) < 0) {
     abort_v6(nl, v, "ip6tables FORWARD rules failed");
+    return;
+  }
+  ipt_mss_clamp(AF_INET6, AP_IFACE, true);
 }
 
 /* The shared /64's client discovery: a raw ICMPv6 socket, its replies read

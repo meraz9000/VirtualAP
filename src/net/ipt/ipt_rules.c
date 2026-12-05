@@ -349,3 +349,23 @@ int ttl_refresh(const char *src4, const char *src6) {
   apply6(src6);
   return 0;
 }
+
+void ipt_mss_clamp(int family, const char *iface, bool add) {
+  if (!iface || !*iface)
+    return;
+  for (int out = 0; out < 2; out++) {
+    const char *dir = out ? "-o" : "-i";
+    if (!add) {
+      for (int n = 0; n < 8; n++)
+        if (MANGLE(family, "-D", "FORWARD", dir, iface, "-p", "tcp",
+                   "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS",
+                   "--clamp-mss-to-pmtu") != 0)
+          break;
+    } else if (MANGLE(family, "-C", "FORWARD", dir, iface, "-p", "tcp",
+                      "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS",
+                      "--clamp-mss-to-pmtu") != 0) {
+      MANGLE(family, "-I", "FORWARD", dir, iface, "-p", "tcp", "--tcp-flags",
+             "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu");
+    }
+  }
+}

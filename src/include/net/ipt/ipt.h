@@ -58,4 +58,9 @@ int ttl_apply(const char *src4, const char *src6);
  * gone. ttl_apply's 0 or -1. */
 int ttl_refresh(const char *src4, const char *src6);
 
+/* mangle FORWARD TCPMSS --clamp-mss-to-pmtu on iface (both directions).
+ * Android's netd populates IPv4 tetherctrl_mangle_FORWARD but leaves IPv6
+ * empty, which stalls IPv6 TCP over smaller cellular/VPN MTUs. Best effort. */
+void ipt_mss_clamp(int family, const char *iface, bool add);
+
 #endif

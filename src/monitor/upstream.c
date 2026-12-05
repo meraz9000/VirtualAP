@@ -69,7 +69,8 @@ static void ensure_forwarding(const struct routed *r) {
 static bool same_v6(const struct v6 *a, const struct v6 *b) {
   /* Off is off, whatever interface it was off on. */
   return a->mode == b->mode &&
-         (!a->mode || (!strcmp(a->net, b->net) && !strcmp(a->up, b->up)));
+         (!a->mode || (a->table == b->table && !strcmp(a->net, b->net) &&
+                       !strcmp(a->up, b->up)));
 }
 
 /* The setup that last failed, not to be tried again until the network
@@ -121,6 +122,7 @@ static bool redo_ipv6(struct nl *nl, const struct vap_opts *o,
    * accept_ra at 2, and 7010 goes back on its table straight after
    * reprobe's IPv4 one. Checked before `failed`: none of it can fail. */
   if (want.mode == V6_NAT66 && r->v6.mode == V6_NAT66) {
+    r->v6.table = want.table;
     snprintf(r->v6.up, sizeof(r->v6.up), "%s", want.up);
     ipv6_keep_ra(r->v6.up);
     rules_add(nl, &r->up, NULL, &r->v6, true);

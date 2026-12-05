@@ -243,8 +243,15 @@ static void test_netlink(void) {
   CHECK(rules_add(&nl, &ups, &sn, &v6, true) == 0);
   CHECK(!rule_exists(&nl, &sink));
   v6.mode = V6_SHARED;
-  CHECK(rules_add(&nl, &ups, NULL, &v6, true) == 0);
+  v6.table = 1035;
+  rules_del_upstream(&nl);
+  CHECK(rules_add(&nl, &ups, &sn, &v6, true) == 0);
   CHECK(rule_exists(&nl, &sink));
+  struct rule clat6 = want[3];
+  clat6.table = 1035;
+  CHECK(rule_exists(&nl, &want[1]) && rule_exists(&nl, &clat6) &&
+        !rule_exists(&nl, &want[3]));
+  v6.table = 0;
   rules_del(&nl, AF_INET6);
   for (int i = 2; i < 5; i++)
     CHECK(!rule_exists(&nl, &want[i]));

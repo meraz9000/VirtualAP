@@ -51,13 +51,15 @@ int rules_add(struct nl *nl, const struct upstream *up,
                       AP_IFACE, RT_TABLE_MAIN, PRIO_V6_LINK, false};
   struct rule sink = {AF_INET6, NULL, v->net,       v->up,
                       NULL,     0,    PRIO_V6_SINK, true};
-  struct rule from = {AF_INET6, NULL,      NULL,         AP_IFACE,
-                      NULL,     up->table, PRIO_FROM_AP, false};
+  int v6_table = v->table ? v->table : up->table;
+  struct rule from = {AF_INET6, NULL,     NULL,         AP_IFACE,
+                      NULL,     v6_table, PRIO_FROM_AP, false};
   add(nl, &to, verbose, &ret);
   add(nl, &link, verbose, &ret);
   if (v->mode == V6_SHARED)
     add(nl, &sink, verbose, &ret);
-  add(nl, &from, verbose, &ret);
+  if (v6_table > 0)
+    add(nl, &from, verbose, &ret);
   return ret;
 }
 
