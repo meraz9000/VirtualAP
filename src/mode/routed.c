@@ -89,7 +89,8 @@ void rules_del(struct nl *nl, int family) {
 
 static int config_network(struct nl *nl, const struct vap_opts *o,
                           const struct upstream *up, const struct plan *p,
-                          const struct subnet *net, struct v6 *v6) {
+                          const struct subnet *net, struct v6 *v6,
+                          struct usb_tether *usb) {
   if (ap_iface_create(o->phy_iface) < 0)
     return -1;
   vap_log("Configuring gateway address %s...", net->gw);
@@ -144,6 +145,8 @@ static int config_network(struct nl *nl, const struct vap_opts *o,
 
   /* IPv6 is best effort and leaves the IPv4 setup alone when it cannot. */
   ipv6_setup(nl, o, up, net, v6);
+  /* USB tethering (or passive USB TTL fix) is best effort alongside ap0. */
+  usb_setup(nl, o, up, net, usb);
 
   /* Written before hostapd starts: status reads it, and a failed start's
    * teardown is driven by it. */
@@ -156,6 +159,7 @@ static int config_network(struct nl *nl, const struct vap_opts *o,
   state_set(&st, "dns_servers", o->dns_servers);
   state_set(&st, "prev_ip_forward", prev_fwd);
   ipv6_save(v6, &st);
+  usb_save(usb, &st);
   if (ap_state_save(&st, o, p, net) < 0)
     return -1;
   vap_log("Network configuration completed.");
@@ -177,7 +181,9 @@ void routed_teardown(const struct vap_opts *o) {
   ttl_clear();
   bpf_ttl_clear(AP_IFACE);
   struct nl nl;
-  if (nl_open(&nl) == 0) {
+  bool have_nl = nl_open(&nl) == 0;
+  usb_teardown(have_nl ? &nl : NULL, &st);
+  if (have_nl) {
     rules_del(&nl, AF_INET);
     ipv6_teardown(&nl, &st);
     struct route rt = {AF_INET, net.net, AP_IFACE, NULL, RT_TABLE_MAIN, 0, 0};
@@ -203,6 +209,7 @@ int routed_start(struct vap_opts *o, const struct subnet *lan,
   struct subnet net = *lan;
   struct plan p;
   struct v6 v6;
+  struct usb_tether usb;
   if (nl_open(&nl) < 0) {
     vap_error("Cannot open a netlink socket.");
     return -1;
@@ -216,7 +223,8 @@ int routed_start(struct vap_opts *o, const struct subnet *lan,
     snprintf(o->dns_servers, sizeof(o->dns_servers), "%s", DNS_DEFAULT);
   ap_plan_radio(o, &p);
   ap_hold_signals();
-  int ok = config_network(&nl, o, &up, &p, &net, &v6) == 0 && !ap_interrupted();
+  int ok =
+      config_network(&nl, o, &up, &p, &net, &v6, &usb) == 0 && !ap_interrupted();
   nl_close(&nl);
   if (ok) {
     vap_log("Generating service configs (band %dGHz, channel %d)...", p.band,
@@ -256,5 +264,6 @@ int routed_start(struct vap_opts *o, const struct subnet *lan,
   r->up = up;
   r->net = net;
   r->v6 = v6;
+  r->usb = usb;
   return 0;
 }

@@ -688,6 +688,14 @@ private fun AdvancedCard(vm: APViewModel) {
                 enabled = editable,
                 icon = Icons.Default.Public
             )
+            ToggleCard(
+                title = stringResource(R.string.usb_tether_label),
+                description = stringResource(R.string.usb_tether_desc),
+                checked = vm.config.usbTether,
+                onCheckedChange = { vm.config = vm.config.copy(usbTether = it) },
+                enabled = editable,
+                icon = Icons.Default.Usb
+            )
         }
     }
 }

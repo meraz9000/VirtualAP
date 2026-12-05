@@ -12,6 +12,7 @@ data class APConfig(
     val width: String = "auto",
     val upstream: String = "auto",
     val followVpn: Boolean = true,   // follow active tun/wg/ppp VPN when upstream is auto
+    val usbTether: Boolean = false,  // share upstream over USB NCM/RNDIS alongside ap0
     val gateway: String = "",        // blank = DEFAULT_GATEWAY
     val dnsServers: String = "",
     val hidden: Boolean = false,
@@ -47,6 +48,7 @@ data class APConfig(
         "PHY_IFACE" to phyIface,
         "UPSTREAM" to upstream,
         "FOLLOW_VPN" to followVpn.flag(),
+        "USB_TETHER" to usbTether.flag(),
         "SSID" to ssid,
         "PASSWORD" to password,
         "BAND" to band,
@@ -82,6 +84,7 @@ data class APConfig(
                 phyIface = str("PHY_IFACE", defaults.phyIface),
                 upstream = str("UPSTREAM", defaults.upstream),
                 followVpn = bool("FOLLOW_VPN", defaults.followVpn),
+                usbTether = bool("USB_TETHER", defaults.usbTether),
                 ssid = str("SSID", ""),
                 password = str("PASSWORD", ""),
                 band = band,

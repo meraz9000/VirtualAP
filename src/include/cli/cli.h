@@ -19,6 +19,7 @@ struct vap_opts {
   char phy_iface[OPT_LEN];
   char upstream[OPT_LEN];
   char follow_vpn[OPT_LEN];
+  char usb_tether[OPT_LEN];
   char ssid[OPT_LEN];
   char password[OPT_LEN];
   char band[OPT_LEN];

@@ -30,6 +30,8 @@
  * 1000+ifindex, which no rule reads. The kernel's neighbour discovery bypasses
  * routing, dnsmasq's unicast RA to a soliciting client does not. */
 #define PRIO_V6_LINK 7002 /* oif ap0 lookup main */
+#define PRIO_USB_TO_SUBNET 7003 /* to <usb subnet> lookup main */
+#define PRIO_USB_FROM 7011      /* iif <usb iface> lookup <upstream table> */
 
 /* ipv6.c: IPv6 for the clients in routed mode: NAT66 on a private prefix
  * where the kernel can masquerade IPv6, else a share of the upstream's own
@@ -198,11 +200,31 @@ void rules_del_upstream(struct nl *nl);
 /* routed.c: Routed mode: ap0 is the clients' gateway, the phone NATs them
  * out of the upstream netd picked (or -o named). */
 
+/* usb.c: Optional USB tethering (NCM/RNDIS) alongside ap0, plus automatic
+ * eBPF TTL fix on any active USB tether interface (ncm*, usb*, rndis*). */
+
+struct usb_tether {
+  char iface[IF_NAMESIZE];
+  struct subnet net;
+  bool managed; /* true when VirtualAP owns USB gadget, DHCP and NAT */
+};
+
+void usb_setup(struct nl *nl, const struct vap_opts *o,
+               const struct upstream *up, const struct subnet *ap_net,
+               struct usb_tether *u);
+void usb_save(const struct usb_tether *u, struct state *st);
+void usb_teardown(struct nl *nl, const struct state *st);
+void usb_upstream_update(struct nl *nl, const struct upstream *up,
+                         const struct usb_tether *u);
+void usb_ensure(struct nl *nl, const struct vap_opts *o,
+                const struct upstream *up, const struct usb_tether *u);
+
 /* What a running routed AP was set up with, for the monitor to keep right. */
 struct routed {
   struct upstream up;
   struct subnet net;
   struct v6 v6;
+  struct usb_tether usb;
 };
 
 /* The whole start after the settings were validated and saved, lan the

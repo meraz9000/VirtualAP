@@ -152,6 +152,7 @@ bool reprobe(struct nl *nl, const struct vap_opts *o, struct routed *r) {
               r->up.iface);
       rules_del_upstream(nl);
       memset(&r->up, 0, sizeof(r->up));
+      usb_upstream_update(nl, &r->up, &r->usb);
       moved = true;
     }
   } else if (now.table != r->up.table || strcmp(now.iface, r->up.iface)) {
@@ -163,6 +164,7 @@ bool reprobe(struct nl *nl, const struct vap_opts *o, struct routed *r) {
     rules_del_upstream(nl);
     r->up = now;
     rules_add(nl, &r->up, &r->net, NULL, true);
+    usb_upstream_update(nl, &r->up, &r->usb);
     moved = true;
   }
   /* IPv6 first, so stale IPv6 rules are not put back just to be removed. */
@@ -175,5 +177,6 @@ bool reprobe(struct nl *nl, const struct vap_opts *o, struct routed *r) {
   rules_add(nl, &r->up, &r->net, &r->v6, false);
   ensure_firewall(r);
   ensure_forwarding(r);
+  usb_ensure(nl, o, &r->up, &r->usb);
   return redone;
 }

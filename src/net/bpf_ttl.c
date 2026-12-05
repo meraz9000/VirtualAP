@@ -31,7 +31,7 @@
 #define TCA_BPF_FLAG_ACT_DIRECT (1u << 0)
 #endif
 
-#define BPF_TTL_PRIO 49152u
+#define BPF_TTL_PRIO 1u
 #define BPF_TTL_HANDLE 1u
 #define BPF_TTL_NAME "vap_ttl"
 
@@ -265,7 +265,7 @@ static void seek_cb(const struct nlmsghdr *h, void *arg) {
   if (h->nlmsg_type != RTM_NEWTFILTER)
     return;
   struct tcmsg *t = NLMSG_DATA(h);
-  if (t->tcm_handle != BPF_TTL_HANDLE)
+  if (t->tcm_handle != BPF_TTL_HANDLE || (t->tcm_info >> 16) != BPF_TTL_PRIO)
     return;
   struct rtattr *tb[TCA_MAX + 1];
   nl_parse(tb, TCA_MAX, (struct rtattr *)(t + 1),
@@ -298,6 +298,5 @@ void bpf_ttl_clear(const char *ifname) {
   if (nl_open(&nl) < 0)
     return;
   filter_del(&nl, idx);
-  qdisc_clsact(&nl, idx, false);
   nl_close(&nl);
 }

@@ -22,6 +22,10 @@ const struct vap_key vap_keys[] = {
      "Follow an active TUN/WireGuard/PPP VPN on Auto upstream\n"
      "(0=off, 1=on [default]). Ignored when -o pins an interface.",
      0},
+    {'U', "USB_TETHER", F(usb_tether), "0", "<0|1>",
+     "USB tethering over NCM/RNDIS alongside the AP (0=off [default],\n"
+     "1=on). Shares upstream, VPN following, and TTL fix over USB.",
+     0},
     {'s', "SSID", F(ssid), "", "<SSID>", "AP name", 0},
     {'p', "PASSWORD", F(password), "", "<password>", "AP password (8-63 chars)",
      0},
@@ -157,7 +161,7 @@ void print_usage(const char *prog) {
          "\nstart options:\n",
          prog, prog, prog, prog, prog, prog, prog, prog);
   /* Start order, the one people read, not ap.conf's. */
-  static const char order[] = "spoVbcWgdwHAMKmT6";
+  static const char order[] = "spoVUbcWgdwHAMKmT6";
   for (const char *f = order; *f; f++) {
     const struct vap_key *k = by_flag(*f);
     if (!k)

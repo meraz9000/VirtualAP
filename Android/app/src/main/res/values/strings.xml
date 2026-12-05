@@ -113,6 +113,8 @@
     <string name="ttl_fix_unsupported">Not supported by this kernel</string>
     <string name="ipv6_label" translatable="false">IPv6</string>
     <string name="ipv6_desc">Give clients IPv6 when the upstream has it. NAT66 on a private prefix where the kernel supports it, the upstream\'s own /64 otherwise</string>
+    <string name="usb_tether_label">USB tethering</string>
+    <string name="usb_tether_desc">Share internet over USB (NCM/RNDIS) alongside the Wi-Fi hotspot with VPN following and TTL fix for full wire-speed transfers</string>
     <string name="gateway_mac_label">Gateway MAC</string>
     <!-- Gateway MAC, a new random address on every start -->
     <string name="mac_mode_random">Random every start</string>
