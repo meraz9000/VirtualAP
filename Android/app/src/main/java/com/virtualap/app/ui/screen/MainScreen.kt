@@ -488,6 +488,16 @@ private fun UpstreamCard(vm: APViewModel) {
                 enabled = editable
             )
             Caption(stringResource(R.string.interface_upstream_desc))
+            if (vm.config.upstream == "auto") {
+                ToggleCard(
+                    title = stringResource(R.string.follow_vpn_label),
+                    description = stringResource(R.string.follow_vpn_desc),
+                    checked = vm.config.followVpn,
+                    onCheckedChange = { vm.config = vm.config.copy(followVpn = it) },
+                    enabled = editable,
+                    icon = Icons.Default.VpnKey
+                )
+            }
         }
     }
 }
@@ -767,6 +777,8 @@ private fun ActiveNetworkCard(vm: APViewModel) {
                         if (bridged) ImageVector.vectorResource(R.drawable.ic_droidspaces) else Icons.Default.SwapVert,
                         stringResource(R.string.upstream_label),
                         if (bridged) stringResource(R.string.upstream_managed_by, status.container ?: stringResource(R.string.unknown))
+                        else if ((status.upstream == null || status.upstream == "auto") && status.upstreamIface != null)
+                            stringResource(R.string.upstream_auto_active, status.upstreamIface)
                         else status.upstream ?: stringResource(R.string.auto_label)
                     )
                     StatRow(Icons.Default.Security, stringResource(R.string.security_label), security)

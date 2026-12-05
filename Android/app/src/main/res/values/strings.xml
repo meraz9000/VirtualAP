@@ -97,6 +97,9 @@
     <string name="container_label">Container</string>
     <string name="container_upstream_desc">This Droidspaces container manages DHCP, DNS and NAT for the hotspot.</string>
     <string name="interface_upstream_desc">VirtualAP handles DHCP, DNS and NAT over this interface.</string>
+    <string name="follow_vpn_label">Follow VPN</string>
+    <string name="follow_vpn_desc">Route guests through an active VPN tunnel automatically, and fall back to cellular or Wi-Fi when the VPN disconnects</string>
+    <string name="upstream_auto_active">Auto (%1$s)</string>
 
     <!-- Main screen: the Advanced card -->
     <string name="advanced_settings_title">Advanced</string>

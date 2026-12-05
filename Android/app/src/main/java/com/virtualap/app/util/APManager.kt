@@ -16,6 +16,7 @@ data class APStatus(
     val width: String? = null,          // actual channel width in MHz while running
     val security: String? = null,       // open | wpa2 | wpa2wpa3 | wpa3 while running
     val upstream: String? = null,
+    val upstreamIface: String? = null,
     val started: String? = null,
     val mode: String = "routed",        // "routed" or "bridged" (container-managed)
     val container: String? = null,      // target container name when bridged
@@ -52,6 +53,7 @@ object APManager {
             width = kv["width"],
             security = kv["security"],
             upstream = kv["upstream"],
+            upstreamIface = kv["upstream_iface"]?.takeIf { it.isNotEmpty() },
             started = kv["started"],
             mode = kv["mode"] ?: "routed",
             container = kv["container"],

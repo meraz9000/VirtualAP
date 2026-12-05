@@ -11,6 +11,7 @@ data class APConfig(
     val channel: String = "",
     val width: String = "auto",
     val upstream: String = "auto",
+    val followVpn: Boolean = true,   // follow active tun/wg/ppp VPN when upstream is auto
     val gateway: String = "",        // blank = DEFAULT_GATEWAY
     val dnsServers: String = "",
     val hidden: Boolean = false,
@@ -45,6 +46,7 @@ data class APConfig(
     fun toConf(): String = listOf(
         "PHY_IFACE" to phyIface,
         "UPSTREAM" to upstream,
+        "FOLLOW_VPN" to followVpn.flag(),
         "SSID" to ssid,
         "PASSWORD" to password,
         "BAND" to band,
@@ -79,6 +81,7 @@ data class APConfig(
             return APConfig(
                 phyIface = str("PHY_IFACE", defaults.phyIface),
                 upstream = str("UPSTREAM", defaults.upstream),
+                followVpn = bool("FOLLOW_VPN", defaults.followVpn),
                 ssid = str("SSID", ""),
                 password = str("PASSWORD", ""),
                 band = band,
