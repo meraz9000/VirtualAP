@@ -35,8 +35,11 @@ default-network rule, the network that has internet right now, read from the ker
 list, the form Android 15 writes it in (a uid range over every uid) included; the main
 table's default route, for ROMs that populate it; a scan of the known uplink names (`wlan*`,
 `eth*`, `v4-*`, `rmnet*`, `*ccmni*`, `wwan*`), IPv4 only because the always-up IMS bearer matches them
-over IPv6. IPv4 goes through all three before IPv6 is tried. Hotspot, tether and VPN
-interfaces are never picked on Auto. `-o` turns all of that off and takes a comma-separated
+over IPv6. IPv4 goes through all three before IPv6 is tried. Hotspot and tether interfaces are never picked on Auto. With `FOLLOW_VPN=1` (the default,
+`-V 1`), an active forwardable VPN interface (`tun*` excluding `tunl*`, `wg*`, `ppp*`) with an
+internet route takes priority on Auto and falls back to the physical uplink as soon as the VPN
+disconnects; Android's IKEv2 `ipsec*` interfaces are excluded because their kernel XFRM
+forwarding policy drops forwarded traffic. `-o` turns all of that off and takes a comma-separated
 list in priority order instead, with no excludes: the first entry that is up and has a route
 wins, IPv4 routes across the whole list before IPv6. A route counts only if it is wider than a /8, so a default route or a split-tunnel
 VPN's `0.0.0.0/5` does and an interface's own subnet does not.

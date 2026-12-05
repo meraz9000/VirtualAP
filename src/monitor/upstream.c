@@ -139,7 +139,7 @@ static bool redo_ipv6(struct nl *nl, const struct vap_opts *o,
 bool reprobe(struct nl *nl, const struct vap_opts *o, struct routed *r) {
   struct upstream now;
   bool moved = false;
-  if (upstream_resolve(nl, o->upstream, &now) < 0) {
+  if (upstream_resolve(nl, o->upstream, !strcmp(o->follow_vpn, "1"), &now) < 0) {
     /* Auto keeps the old rule, there is nothing better to point it at and a
      * reconnect should not flap it. A pinned upstream that is gone takes its
      * rule with it: the table can be recycled for another network, and pinned

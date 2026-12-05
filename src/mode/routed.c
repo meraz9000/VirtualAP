@@ -207,7 +207,7 @@ int routed_start(struct vap_opts *o, const struct subnet *lan,
   }
   /* No network is not a failure: up stays zeroed, the AP comes up with 7000
    * alone and the monitor adds 7010 when an upstream appears. */
-  upstream_resolve(&nl, o->upstream, &up);
+  upstream_resolve(&nl, o->upstream, !strcmp(o->follow_vpn, "1"), &up);
   /* A -d with no address in it means the default pair; decided here so
    * dnsmasq and the state file agree. ap.conf keeps the value as given. */
   if (!dns_any(o->dns_servers))

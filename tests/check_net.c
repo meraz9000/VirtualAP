@@ -259,7 +259,8 @@ static void test_netlink(void) {
   CHECK(netd_default_table(&nl, AF_INET, &table) == -ENOENT);
   /* No rule, no main default, no known name: none, and nothing half filled. */
   struct upstream up;
-  CHECK(upstream_resolve(&nl, "auto", &up) < 0 && !up.table && !up.iface[0]);
+  CHECK(upstream_resolve(&nl, "auto", false, &up) < 0 && !up.table &&
+        !up.iface[0]);
   if (!ip_bin()) {
     fprintf(stderr, "check: no iproute2 ip, netd rules skipped\n");
     goto proxy;
@@ -288,9 +289,9 @@ static void test_netlink(void) {
     CHECK(run_quiet(del) == 0);
   }
 
-  CHECK(upstream_resolve(&nl, "auto", &up) == 0 && up.table == 1031 &&
+  CHECK(upstream_resolve(&nl, "auto", false, &up) == 0 && up.table == 1031 &&
         !strcmp(up.iface, "vt-p"));
-  CHECK(upstream_resolve(&nl, "vt-p", &up) == 0 && up.table == 1031);
+  CHECK(upstream_resolve(&nl, "vt-p", false, &up) == 0 && up.table == 1031);
 
   /* No upstream: 7000 alone. rule_exists compares tables, so it cannot see the
    * rule a table 0 would make, which the kernel gives a table of its own. */
@@ -312,53 +313,74 @@ static void test_netlink(void) {
     CHECK(wait_running(names[i][0], true));
   }
   CHECK(ip("rule", "flush", NULL, NULL, NULL, NULL, NULL, NULL) == 0);
-  CHECK(upstream_resolve(&nl, "auto", &up) < 0);
+  CHECK(upstream_resolve(&nl, "auto", false, &up) < 0);
   /* A sharing interface is never picked by the scan, and an IPv6-only name
    * match, the IMS bearer, is not picked at all. */
   struct route tether = {AF_INET, NULL, "swlan9", NULL, 1050, 0, RT_SCOPE_LINK};
   struct route ims = {AF_INET6, NULL, "rmnet9", NULL, 1060, 0, 0};
   CHECK(route_replace(&nl, &tether) == 0 && route_replace(&nl, &ims) == 0);
-  CHECK(upstream_resolve(&nl, "auto", &up) < 0);
+  CHECK(upstream_resolve(&nl, "auto", false, &up) < 0);
   /* The scan, in the order of its patterns. */
   struct route data = {AF_INET, NULL, "rmnet9", NULL, 1061, 0, RT_SCOPE_LINK};
   CHECK(route_replace(&nl, &data) == 0);
-  CHECK(upstream_resolve(&nl, "auto", &up) == 0 && up.table == 1061 &&
+  CHECK(upstream_resolve(&nl, "auto", false, &up) == 0 && up.table == 1061 &&
         !strcmp(up.iface, "rmnet9"));
   struct route wifi = {AF_INET, NULL, "wlan9", NULL, 1062, 0, RT_SCOPE_LINK};
   CHECK(route_replace(&nl, &wifi) == 0);
-  CHECK(upstream_resolve(&nl, "auto", &up) == 0 && up.table == 1062 &&
+  CHECK(upstream_resolve(&nl, "auto", false, &up) == 0 && up.table == 1062 &&
         !strcmp(up.iface, "wlan9"));
+  /* Follow VPN: a running tun* beats wlan9 when enabled and falls back when it
+   * drops; follow_vpn=false leaves Auto on wlan9. */
+  CHECK(link_add_veth(&nl, "tun9", "vt-t", -1, mac, 1280) == 0);
+  CHECK(link_set_up(&nl, "tun9", true) == 0 &&
+        link_set_up(&nl, "vt-t", true) == 0 && wait_running("tun9", true));
+  struct route vpn = {AF_INET, NULL, "tun9", NULL, 1063, 0, RT_SCOPE_LINK};
+  CHECK(route_replace(&nl, &vpn) == 0);
+  CHECK(upstream_resolve(&nl, "auto", false, &up) == 0 && up.table == 1062 &&
+        !strcmp(up.iface, "wlan9"));
+  CHECK(upstream_resolve(&nl, "auto", true, &up) == 0 && up.table == 1063 &&
+        !strcmp(up.iface, "tun9"));
+  CHECK(link_set_up(&nl, "vt-t", false) == 0 && wait_running("tun9", false));
+  CHECK(upstream_resolve(&nl, "auto", true, &up) == 0 && up.table == 1062 &&
+        !strcmp(up.iface, "wlan9"));
+  CHECK(link_del(&nl, "tun9") == 0);
   /* No carrier: its routes stay, it is still not an upstream. */
   CHECK(link_set_up(&nl, "vt-w", false) == 0 && wait_running("wlan9", false));
-  CHECK(upstream_resolve(&nl, "auto", &up) == 0 && up.table == 1061);
+  CHECK(upstream_resolve(&nl, "auto", false, &up) == 0 && up.table == 1061);
   CHECK(link_set_up(&nl, "vt-w", true) == 0 && wait_running("wlan9", true));
   /* The main table's default beats the scan... */
   struct route main_def = {AF_INET,       NULL, "vt-h",       NULL,
                            RT_TABLE_MAIN, 0,    RT_SCOPE_LINK};
   CHECK(route_replace(&nl, &main_def) == 0);
-  CHECK(upstream_resolve(&nl, "auto", &up) == 0 && up.table == RT_TABLE_MAIN &&
-        !strcmp(up.iface, "vt-h"));
+  CHECK(upstream_resolve(&nl, "auto", false, &up) == 0 &&
+        up.table == RT_TABLE_MAIN && !strcmp(up.iface, "vt-h"));
   /* ...and netd's rule beats that, unless it points at a sharing interface. */
   bare[10] = "1050";
   CHECK(run_quiet(bare) == 0);
-  CHECK(upstream_resolve(&nl, "auto", &up) == 0 && up.table == RT_TABLE_MAIN);
+  CHECK(upstream_resolve(&nl, "auto", false, &up) == 0 &&
+        up.table == RT_TABLE_MAIN);
   CHECK(rule_del_prio(&nl, AF_INET, 22000) == 0);
   bare[10] = "1031";
   CHECK(run_quiet(bare) == 0);
-  CHECK(upstream_resolve(&nl, "auto", &up) == 0 && up.table == 1031);
+  CHECK(upstream_resolve(&nl, "auto", false, &up) == 0 && up.table == 1031);
   CHECK(rule_del_prio(&nl, AF_INET, 22000) == 0);
   CHECK(route_del(&nl, &main_def) == 0);
 
   /* -o: in the list's order, no excludes, and nothing outside the list. */
-  CHECK(upstream_resolve(&nl, "rmnet9,wlan9", &up) == 0 && up.table == 1061);
-  CHECK(upstream_resolve(&nl, "wlan9, rmnet9", &up) == 0 && up.table == 1062);
-  CHECK(upstream_resolve(&nl, "nope0,rmnet9", &up) == 0 && up.table == 1061);
-  CHECK(upstream_resolve(&nl, "swlan9", &up) == 0 && up.table == 1050);
-  CHECK(upstream_resolve(&nl, "nope0", &up) < 0 && !up.table && !up.iface[0]);
-  CHECK(upstream_resolve(&nl, "vt-h", &up) < 0);
+  CHECK(upstream_resolve(&nl, "rmnet9,wlan9", false, &up) == 0 &&
+        up.table == 1061);
+  CHECK(upstream_resolve(&nl, "wlan9, rmnet9", false, &up) == 0 &&
+        up.table == 1062);
+  CHECK(upstream_resolve(&nl, "nope0,rmnet9", false, &up) == 0 &&
+        up.table == 1061);
+  CHECK(upstream_resolve(&nl, "swlan9", false, &up) == 0 && up.table == 1050);
+  CHECK(upstream_resolve(&nl, "nope0", false, &up) < 0 && !up.table &&
+        !up.iface[0]);
+  CHECK(upstream_resolve(&nl, "vt-h", false, &up) < 0);
   CHECK(link_set_up(&nl, "vt-w", false) == 0 && wait_running("wlan9", false));
-  CHECK(upstream_resolve(&nl, "wlan9", &up) < 0);
-  CHECK(upstream_resolve(&nl, "wlan9,rmnet9", &up) == 0 && up.table == 1061);
+  CHECK(upstream_resolve(&nl, "wlan9", false, &up) < 0);
+  CHECK(upstream_resolve(&nl, "wlan9,rmnet9", false, &up) == 0 &&
+        up.table == 1061);
 
   /* The app's list: what -o would accept, an IPv6 default included, without
    * what this project, Droidspaces and USB Arsenal create. */
@@ -388,12 +410,12 @@ static void test_netlink(void) {
                       0,       RT_SCOPE_LINK};
   CHECK(route_del(&nl, &def) == 0 && route_replace(&nl, &lan) == 0);
   CHECK(route_iface_table(&nl, AF_INET, "vt-p", &table) == -ENOENT);
-  CHECK(upstream_resolve(&nl, "vt-p", &up) < 0);
+  CHECK(upstream_resolve(&nl, "vt-p", false, &up) < 0);
   struct route split = {AF_INET, "0.0.0.0/5", "vt-p",       NULL,
                         1041,    0,           RT_SCOPE_LINK};
   CHECK(route_replace(&nl, &split) == 0);
   CHECK(route_iface_table(&nl, AF_INET, "vt-p", &table) == 0 && table == 1041);
-  CHECK(upstream_resolve(&nl, "vt-p", &up) == 0 && up.table == 1041);
+  CHECK(upstream_resolve(&nl, "vt-p", false, &up) == 0 && up.table == 1041);
   CHECK(route_del(&nl, &split) == 0);
   snprintf(up.iface, sizeof(up.iface), "v4-rmnet_data1");
   CHECK(!strcmp(upstream_v6_iface(&up), "rmnet_data1"));

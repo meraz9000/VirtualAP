@@ -18,6 +18,10 @@ const struct vap_key vap_keys[] = {
      "Physical WiFi interface (default: wlan0)", 0},
     {'o', "UPSTREAM", F(upstream), "auto", "<iface,...>",
      "Upstream interfaces in priority order, or 'auto' (default: auto)", 0},
+    {'V', "FOLLOW_VPN", F(follow_vpn), "1", "<0|1>",
+     "Follow an active TUN/WireGuard/PPP VPN on Auto upstream\n"
+     "(0=off, 1=on [default]). Ignored when -o pins an interface.",
+     0},
     {'s', "SSID", F(ssid), "", "<SSID>", "AP name", 0},
     {'p', "PASSWORD", F(password), "", "<password>", "AP password (8-63 chars)",
      0},
@@ -153,7 +157,7 @@ void print_usage(const char *prog) {
          "\nstart options:\n",
          prog, prog, prog, prog, prog, prog, prog, prog);
   /* Start order, the one people read, not ap.conf's. */
-  static const char order[] = "spobcWgdwHAMKmT6";
+  static const char order[] = "spoVbcWgdwHAMKmT6";
   for (const char *f = order; *f; f++) {
     const struct vap_key *k = by_flag(*f);
     if (!k)

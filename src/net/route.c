@@ -455,10 +455,37 @@ static const char *probe_auto(struct nl *nl, int family, struct upstream *up) {
   return NULL;
 }
 
+/* Forwardable VPN interfaces for Follow VPN on Auto. Android's IKEv2 ipsec*
+ * interfaces install a dir-fwd XFRM block policy and cannot forward client
+ * packets, so they are intentionally omitted. */
+static const char *const vpn_patterns[] = {
+    "tun*", "wg*", "ppp*",
+};
+
+static const char *probe_vpn(struct nl *nl, int family, struct upstream *up) {
+  struct if_nameindex *all = if_nameindex();
+  if (!all)
+    return NULL;
+  const char *how = NULL;
+  for (size_t p = 0;
+       !how && p < sizeof(vpn_patterns) / sizeof(vpn_patterns[0]); p++)
+    for (struct if_nameindex *i = all; !how && i->if_index; i++)
+      if (strncmp(i->if_name, "tunl", 4) != 0 &&
+          fnmatch(vpn_patterns[p], i->if_name, 0) == 0 &&
+          iface_running(i->if_name) &&
+          route_iface_table(nl, family, i->if_name, &up->table) == 0) {
+        snprintf(up->iface, sizeof(up->iface), "%s", i->if_name);
+        how = "vpn";
+      }
+  if_freenameindex(all);
+  return how;
+}
+
 /* The start and every look of the monitor land here, and only what changed is
  * logged: the last upstream named, and whether the lack of one was warned
  * about. The monitor is forked from the start and inherits both. */
-int upstream_resolve(struct nl *nl, const char *want, struct upstream *up) {
+int upstream_resolve(struct nl *nl, const char *want, bool follow_vpn,
+                     struct upstream *up) {
   static char last[IF_NAMESIZE];
   static bool warned;
   bool pinned = strcmp(want, "auto") != 0;
@@ -470,8 +497,14 @@ int upstream_resolve(struct nl *nl, const char *want, struct upstream *up) {
   for (int i = 0; !how && i < 2; i++) {
     int family = i ? AF_INET6 : AF_INET;
     memset(up, 0, sizeof(*up));
-    how = pinned ? probe_pinned(nl, family, want, up)
-                 : probe_auto(nl, family, up);
+    if (pinned) {
+      how = probe_pinned(nl, family, want, up);
+    } else {
+      if (follow_vpn)
+        how = probe_vpn(nl, family, up);
+      if (!how)
+        how = probe_auto(nl, family, up);
+    }
   }
   if (!how) {
     memset(up, 0, sizeof(*up));

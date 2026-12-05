@@ -200,11 +200,14 @@ struct upstream {
   int table; /* 0: none, the network has not arrived */
   char iface[IF_NAMESIZE];
 };
-/* want is "auto" or -o's comma-separated list. 0, or -1 with up zeroed when
- * nothing qualifies, which is a normal state: the start goes on without one and
- * the monitor wires it when one appears. Logs a change, and warns once about
- * having none. */
-int upstream_resolve(struct nl *nl, const char *want, struct upstream *up);
+/* want is "auto" or -o's comma-separated list. When follow_vpn is set and
+ * want is "auto", an active TUN/WireGuard/PPP VPN interface takes priority
+ * over the physical uplink and falls back seamlessly when it disconnects.
+ * 0, or -1 with up zeroed when nothing qualifies, which is a normal state:
+ * the start goes on without one and the monitor wires it when one appears.
+ * Logs a change, and warns once about having none. */
+int upstream_resolve(struct nl *nl, const char *want, bool follow_vpn,
+                     struct upstream *up);
 
 /* The interface IPv6 leaves through: on an IPv6-only network the IPv4
  * upstream is the CLAT interface v4-<iface>, which carries no IPv6. */
