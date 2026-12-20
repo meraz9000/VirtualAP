@@ -34,6 +34,21 @@ int cmd_stop(struct vap_opts *o) {
   return 0;
 }
 
+int cmd_usb_start(struct vap_opts *o) {
+  if (vap_lock() < 0)
+    return 1;
+  log_truncate();
+  return usb_only_start(o) == 0 ? 0 : 1;
+}
+
+int cmd_usb_stop(struct vap_opts *o) {
+  (void)o;
+  if (vap_lock() < 0)
+    return 1;
+  usb_only_stop();
+  return 0;
+}
+
 /* The first DNS entry that is no IPv4 address, into arg. */
 static int bad_dns(const char *item, void *arg) {
   if (valid_ip4(item))

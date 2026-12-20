@@ -147,6 +147,14 @@ class APViewModel(application: Application) : AndroidViewModel(application) {
         if (Hotspot.stop() != null) showActionLogs = true
     }
 
+    fun startUsbOnly() {
+        if (Hotspot.startUsbOnly(config) != null) showActionLogs = true
+    }
+
+    fun stopUsbOnly() {
+        if (Hotspot.stopUsbOnly() != null) showActionLogs = true
+    }
+
     fun clearLog() {
         Hotspot.actionLogs.clear()
     }

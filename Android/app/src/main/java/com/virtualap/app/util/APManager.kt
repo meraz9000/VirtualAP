@@ -20,7 +20,11 @@ data class APStatus(
     val started: String? = null,
     val mode: String = "routed",        // "routed" or "bridged" (container-managed)
     val container: String? = null,      // target container name when bridged
-    val gatewayMac: String? = null      // the MAC the clients' gateway has, when bridged
+    val gatewayMac: String? = null,     // the MAC the clients' gateway has, when bridged
+    val usbRunning: Boolean = false,
+    val usbIface: String? = null,
+    val usbGw: String? = null,
+    val usbTtl: Boolean = false
 )
 
 data class NetworkIface(val name: String, val ip: String?)
@@ -57,7 +61,11 @@ object APManager {
             started = kv["started"],
             mode = kv["mode"] ?: "routed",
             container = kv["container"],
-            gatewayMac = kv["gw_mac"]?.takeIf { it.isNotEmpty() }
+            gatewayMac = kv["gw_mac"]?.takeIf { it.isNotEmpty() },
+            usbRunning = kv["usb_running"] == "1",
+            usbIface = kv["usb_iface"]?.takeIf { it.isNotEmpty() },
+            usbGw = kv["usb_gw"]?.takeIf { it.isNotEmpty() },
+            usbTtl = kv["usb_ttl"] == "1"
         )
     }
 
@@ -87,6 +95,23 @@ object APManager {
 
     suspend fun stop(logger: BackendLogger): Boolean = withContext(Dispatchers.IO) {
         Shell.cmd("${Backend.startAp} stop").to(logSink(logger)).exec().isSuccess
+    }
+
+    suspend fun startUsbOnly(cfg: APConfig, logger: BackendLogger): Boolean = withContext(Dispatchers.IO) {
+        if (cfg.isValid()) saveConfig(cfg)
+        val args = buildList {
+            add("-o"); add(Backend.quote(cfg.upstream))
+            add("-V"); add(if (cfg.followVpn) "1" else "0")
+            add("-T"); add(if (cfg.ttlFix) "1" else "0")
+            if (cfg.dnsServers.isNotBlank()) {
+                add("-d"); add(Backend.quote(cfg.dnsServers))
+            }
+        }.joinToString(" ")
+        Shell.cmd("${Backend.startAp} usb-start $args").to(logSink(logger)).exec().isSuccess
+    }
+
+    suspend fun stopUsbOnly(logger: BackendLogger): Boolean = withContext(Dispatchers.IO) {
+        Shell.cmd("${Backend.startAp} usb-stop").to(logSink(logger)).exec().isSuccess
     }
 
     /** libsu delivers each output line on the main thread, so the logger's

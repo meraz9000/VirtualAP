@@ -7,9 +7,15 @@
 
 #include <arpa/inet.h>
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/signalfd.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -23,6 +29,8 @@
 #define USB_DNSMASQ_PID VAP_RUN "/usb-dnsmasq.pid"
 #define USB_DNSMASQ_LEASES VAP_RUN "/usb-dnsmasq.leases"
 #define USB_DNSMASQ_LOG VAP_BASE "/logs/usb-dnsmasq.log"
+#define USB_MONITOR_PID VAP_RUN "/usb-monitor.pid"
+#define USB_IP_FORWARD "/proc/sys/net/ipv4/ip_forward"
 #define SVC_BIN "/system/bin/svc"
 
 static bool is_usb_iface(const char *name) {
@@ -78,14 +86,12 @@ static void usb_iface_config(struct nl *nl, const struct usb_tether *u) {
 }
 
 static bool wait_usb_ready(char out[IF_NAMESIZE], const char *fn, int max_ms) {
+  (void)fn;
   struct timespec ts = {0, 150 * 1000 * 1000};
-  const char *const get_argv[] = {SVC_BIN, "usb", "getFunctions", NULL};
   for (int waited = 0; waited < max_ms; waited += 150) {
-    char cur[64] = "";
-    run_capture_within(get_argv, cur, sizeof(cur), 1000);
-    if (strstr(cur, fn) && find_usb_iface(out)) {
-      /* Let Android's Tethering service finish its AvailableState flush. */
-      struct timespec settle = {0, 600 * 1000 * 1000};
+    if (find_usb_iface(out) && iface_oper_up(out)) {
+      /* Let Android's Tethering service finish its interface setup. */
+      struct timespec settle = {0, 400 * 1000 * 1000};
       nanosleep(&settle, NULL);
       return true;
     }
@@ -204,13 +210,7 @@ void usb_setup(struct nl *nl, const struct vap_opts *o,
     return;
   }
 
-  char cur_fn[64] = "";
-  const char *const get_argv[] = {SVC_BIN, "usb", "getFunctions", NULL};
-  run_capture_within(get_argv, cur_fn, sizeof(cur_fn), 2000);
-  bool usb_active =
-      strstr(cur_fn, "ncm") != NULL || strstr(cur_fn, "rndis") != NULL;
-
-  if (!usb_active || !find_usb_iface(u->iface)) {
+  if (!find_usb_iface(u->iface) || !iface_oper_up(u->iface)) {
     const char *const ncm_argv[] = {SVC_BIN, "usb", "setFunctions", "ncm",
                                     NULL};
     run_quiet(ncm_argv);
@@ -338,4 +338,219 @@ void usb_ensure(struct nl *nl, const struct vap_opts *o,
   }
   if (!strcmp(o->ttl_fix, "1"))
     attach_usb_ttl_all();
+}
+
+static void usb_monitor_save(const struct upstream *up) {
+  struct state st;
+  char buf[16];
+  if (!state_load(VAP_USB_STATE, &st))
+    return;
+  snprintf(buf, sizeof(buf), "%d", up->table);
+  state_set(&st, "upstream_table", buf);
+  state_set(&st, "upstream_iface", up->iface);
+  state_save(VAP_USB_STATE, &st);
+}
+
+static int usb_monitor_spawn(const struct vap_opts *o,
+                             const struct upstream *up,
+                             const struct usb_tether *u) {
+  int pfd[2];
+  if (pipe2(pfd, O_CLOEXEC) < 0)
+    return -1;
+  pid_t mid = fork();
+  if (mid < 0) {
+    close(pfd[0]);
+    close(pfd[1]);
+    return -1;
+  }
+  if (mid == 0) {
+    close(pfd[0]);
+    setsid();
+    pid_t leaf = fork();
+    if (leaf < 0)
+      _exit(1);
+    if (leaf > 0)
+      _exit(0);
+    vap_unlock();
+    int null = open("/dev/null", O_RDWR);
+    if (null >= 0) {
+      dup2(null, 0);
+      dup2(null, 1);
+      dup2(null, 2);
+      if (null > 2)
+        close(null);
+    }
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGTERM);
+    sigaddset(&mask, SIGINT);
+    sigprocmask(SIG_BLOCK, &mask, NULL);
+    int sig = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    struct nl nl;
+    if (sig < 0 || nl_open(&nl) < 0 ||
+        pidfile_write(USB_MONITOR_PID, getpid()) < 0)
+      _exit(1);
+    if (write(pfd[1], "1", 1) < 0)
+      _exit(1);
+    close(pfd[1]);
+
+    struct upstream cur_up = *up;
+    struct usb_tether cur_u = *u;
+    for (;;) {
+      struct pollfd p = {sig, POLLIN, 0};
+      int r = poll(&p, 1, 3000);
+      if (r < 0 && errno != EINTR)
+        break;
+      if (r > 0 && p.revents)
+        break;
+      if (access(VAP_USB_STATE, F_OK) < 0)
+        break;
+      struct upstream now;
+      if (upstream_resolve(&nl, o->upstream, !strcmp(o->follow_vpn, "1"),
+                           &now) == 0 &&
+          (now.table != cur_up.table || strcmp(now.iface, cur_up.iface))) {
+        vap_log("USB upstream changed: %s (table %d) -> %s (table %d)",
+                cur_up.table ? cur_up.iface : "none", cur_up.table, now.iface,
+                now.table);
+        cur_up = now;
+        usb_upstream_update(&nl, &cur_up, &cur_u);
+        usb_monitor_save(&cur_up);
+      }
+      char fwd[8];
+      if (read_file(USB_IP_FORWARD, fwd, sizeof(fwd)) > 0 && strcmp(fwd, "1"))
+        write_file(USB_IP_FORWARD, "1");
+      usb_ensure(&nl, o, &cur_up, &cur_u);
+    }
+    nl_close(&nl);
+    unlink(USB_MONITOR_PID);
+    _exit(0);
+  }
+  close(pfd[1]);
+  waitpid(mid, NULL, 0);
+  char ok;
+  ssize_t n = read(pfd[0], &ok, 1);
+  close(pfd[0]);
+  return n == 1 ? 0 : -1;
+}
+
+void usb_only_stop(void) {
+  signal(SIGHUP, SIG_IGN);
+  pidfile_kill(USB_MONITOR_PID, "virtualap");
+  struct state st;
+  bool had_state = state_load(VAP_USB_STATE, &st);
+  struct nl nl;
+  bool have_nl = nl_open(&nl) == 0;
+  if (had_state) {
+    vap_log("Stopping USB tethering...");
+    bool managed = !strcmp(state_get(&st, "usb_managed"), "1");
+    usb_teardown(have_nl ? &nl : NULL, &st);
+    if (!managed) {
+      const char *const reset_argv[] = {SVC_BIN, "usb", "setFunctions", NULL};
+      run_quiet(reset_argv);
+    }
+    if (!strcmp(state_get(&st, "prev_ip_forward"), "0") &&
+        access(VAP_STATE, F_OK) < 0)
+      write_file(USB_IP_FORWARD, "0");
+    unlink(VAP_USB_STATE);
+    vap_log("USB tethering stopped.");
+  } else {
+    clear_usb_ttl_all();
+  }
+  if (have_nl)
+    nl_close(&nl);
+}
+
+int usb_only_start(struct vap_opts *o) {
+  signal(SIGHUP, SIG_IGN);
+  if (access(VAP_USB_STATE, F_OK) == 0)
+    usb_only_stop();
+
+  struct nl nl;
+  if (nl_open(&nl) < 0) {
+    vap_error("Cannot open a netlink socket.");
+    return -1;
+  }
+
+  struct upstream up;
+  upstream_resolve(&nl, o->upstream, !strcmp(o->follow_vpn, "1"), &up);
+  if (!dns_any(o->dns_servers))
+    snprintf(o->dns_servers, sizeof(o->dns_servers), "%s", DNS_DEFAULT);
+
+  char prev_fwd[8] = "";
+  read_file(USB_IP_FORWARD, prev_fwd, sizeof(prev_fwd));
+  if (write_file(USB_IP_FORWARD, "1") < 0) {
+    vap_error("Failed to enable IP forwarding.");
+    nl_close(&nl);
+    return -1;
+  }
+
+  struct subnet ap_net;
+  if (!subnet_from_gw(o->ip_gw, &ap_net))
+    subnet_from_gw(GW_DEFAULT, &ap_net);
+
+  struct vap_opts uo = *o;
+  snprintf(uo.usb_tether, sizeof(uo.usb_tether), "1");
+
+  vap_log("Starting USB-only tethering (no Wi-Fi hotspot)...");
+  struct usb_tether u;
+  usb_setup(&nl, &uo, &up, &ap_net, &u);
+  nl_close(&nl);
+
+  if (!*u.iface) {
+    if (!strcmp(prev_fwd, "0") && access(VAP_STATE, F_OK) < 0)
+      write_file(USB_IP_FORWARD, "0");
+    vap_error("USB tethering failed: no USB network interface found.");
+    return -1;
+  }
+
+  struct state st = {0};
+  char buf[32];
+  state_set(&st, "usb_iface", u.iface);
+  if (u.managed) {
+    state_set(&st, "usb_gw", u.net.gw);
+    state_set(&st, "usb_managed", "1");
+  } else {
+    state_set(&st, "usb_managed", "0");
+  }
+  state_set(&st, "upstream", uo.upstream);
+  snprintf(buf, sizeof(buf), "%d", up.table);
+  state_set(&st, "upstream_table", buf);
+  state_set(&st, "upstream_iface", up.iface);
+  state_set(&st, "prev_ip_forward", prev_fwd);
+  log_stamp(buf);
+  state_set(&st, "started", buf);
+  state_save(VAP_USB_STATE, &st);
+
+  if (usb_monitor_spawn(&uo, &up, &u) < 0)
+    vap_warn("USB monitor could not start; upstream switches will not update.");
+
+  vap_log("USB tethering is ACTIVE!");
+  if (up.table)
+    vap_log("  Upstream: %s (table %d)", up.iface, up.table);
+  else
+    vap_log("  Upstream: none yet");
+  return 0;
+}
+
+bool usb_status(char iface[IF_NAMESIZE], char gw[16], bool *ttl) {
+  iface[0] = '\0';
+  gw[0] = '\0';
+  *ttl = false;
+
+  struct state st;
+  bool have = state_load(VAP_USB_STATE, &st);
+  if (!have)
+    have = state_load(VAP_STATE, &st);
+  if (!have)
+    return false;
+
+  const char *ifn = state_get(&st, "usb_iface");
+  if (!*ifn || !if_nametoindex(ifn) || !iface_oper_up(ifn))
+    return false;
+  snprintf(iface, IF_NAMESIZE, "%s", ifn);
+  const char *ugw = state_get(&st, "usb_gw");
+  if (*ugw)
+    snprintf(gw, 16, "%s", ugw);
+  *ttl = bpf_ttl_present(iface);
+  return true;
 }

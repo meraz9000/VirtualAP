@@ -74,6 +74,30 @@ int cmd_status(struct vap_opts *o) {
     }
   if (!printed)
     printf("gateway=%s\n", o->ip_gw);
+
+  char usb_if[IF_NAMESIZE], usb_gw[16];
+  bool usb_ttl = false;
+  bool usb_up = usb_status(usb_if, usb_gw, &usb_ttl);
+  printf("usb_running=%d\n", usb_up ? 1 : 0);
+  if (usb_up) {
+    printf("usb_iface=%s\nusb_ttl=%d\n", usb_if, usb_ttl ? 1 : 0);
+    if (*usb_gw)
+      printf("usb_gw=%s\n", usb_gw);
+    if (!running) {
+      struct state ust;
+      if (state_load(VAP_USB_STATE, &ust)) {
+        const char *uif = state_get(&ust, "upstream_iface");
+        const char *u = state_get(&ust, "upstream");
+        const char *st_ts = state_get(&ust, "started");
+        if (*u)
+          printf("upstream=%s\n", u);
+        if (*uif)
+          printf("upstream_iface=%s\n", uif);
+        if (*st_ts)
+          printf("started=%s\n", st_ts);
+      }
+    }
+  }
   return 0;
 }
 

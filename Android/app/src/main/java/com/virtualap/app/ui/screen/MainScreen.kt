@@ -1,6 +1,8 @@
 package com.virtualap.app.ui.screen
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -170,6 +172,17 @@ fun MainScreen(
                             ActiveNetworkCard(vm = vm)
                         }
                     }
+                    item {
+                        AnimatedVisibility(
+                            visible = !status.running && status.usbRunning,
+                            enter = expandVertically(animationSpec = AnimationUtils.mediumSpec()) +
+                                fadeIn(animationSpec = AnimationUtils.mediumSpec()),
+                            exit = shrinkVertically(animationSpec = AnimationUtils.mediumSpec()) +
+                                fadeOut(animationSpec = AnimationUtils.fadeOutSpec())
+                        ) {
+                            ActiveUsbCard(vm = vm)
+                        }
+                    }
                     item { AccessPointCard(vm = vm) }
                     item { UpstreamCard(vm = vm) }
                     item { AdvancedCard(vm = vm) }
@@ -191,48 +204,190 @@ fun MainScreen(
     }
 }
 
-/** Start/Stop as the screen's one primary action: error-tinted while running. */
+/** Start/Stop Hotspot and USB-Only Tethering actions in the bottom bar. */
 @Composable
 private fun StartStopBar(vm: APViewModel) {
     val status = vm.status
     val busy = vm.phase != Hotspot.Phase.IDLE
-    val enabled = !busy && (status.running || vm.config.isValid())
-    val container = when {
-        !enabled && !busy -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-        status.running -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.primary
-    }
-    val content = when {
-        !enabled && !busy -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    val apEnabled = !busy && (status.running || vm.config.isValid())
+    val usbEnabled = !busy
+    val shape = RoundedCornerShape(20.dp)
+
+    val apBg by animateColorAsState(
+        targetValue = when {
+            !apEnabled && !busy -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+            status.running -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.primary
+        },
+        animationSpec = tween(durationMillis = 250),
+        label = "ap_button_bg"
+    )
+    val apFg = when {
+        !apEnabled && !busy -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         status.running -> MaterialTheme.colorScheme.onError
         else -> MaterialTheme.colorScheme.onPrimary
     }
 
-    PrimaryActionBottomBar(
-        onClick = { if (status.running) vm.stop() else vm.start() },
-        containerColor = container,
-        enabled = enabled
+    val usbBg by animateColorAsState(
+        targetValue = when {
+            !usbEnabled && !busy -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+            status.usbRunning -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.secondaryContainer
+        },
+        animationSpec = tween(durationMillis = 250),
+        label = "usb_button_bg"
+    )
+    val usbFg = when {
+        !usbEnabled && !busy -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        status.usbRunning -> MaterialTheme.colorScheme.onError
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp
     ) {
-        if (busy) {
-            LoadingIndicator(size = LoadingSize.Medium, color = content)
-            Text(
-                text = stringResource(if (vm.phase == Hotspot.Phase.STARTING) R.string.starting else R.string.stopping),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = content
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                thickness = 1.dp
             )
-        } else {
-            Icon(
-                imageVector = if (status.running) Icons.Default.WifiOff else Icons.Default.Wifi,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = content
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
+                    .navigationBarsPadding(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(shape)
+                        .clickable(enabled = apEnabled) {
+                            if (status.running) vm.stop() else vm.start()
+                        },
+                    shape = shape,
+                    color = apBg,
+                    tonalElevation = 0.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (busy) {
+                            LoadingIndicator(size = LoadingSize.Medium, color = apFg)
+                            Text(
+                                text = stringResource(if (vm.phase == Hotspot.Phase.STARTING) R.string.starting else R.string.stopping),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = apFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (status.running) Icons.Default.WifiOff else Icons.Default.Wifi,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = apFg
+                            )
+                            Text(
+                                text = stringResource(if (status.running) R.string.stop_ap else R.string.start_ap),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = apFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(shape)
+                        .clickable(enabled = usbEnabled) {
+                            if (status.usbRunning) vm.stopUsbOnly() else vm.startUsbOnly()
+                        },
+                    shape = shape,
+                    color = usbBg,
+                    tonalElevation = 0.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (status.usbRunning) Icons.Default.UsbOff else Icons.Default.Usb,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = usbFg
+                        )
+                        Text(
+                            text = stringResource(if (status.usbRunning) R.string.stop_usb_only else R.string.start_usb_only),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = usbFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveUsbCard(vm: APViewModel) {
+    val status = vm.status
+    val iface = status.usbIface ?: "usb"
+    val upstream = status.upstreamIface ?: status.upstream ?: "auto"
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+        tonalElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Usb,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+                Text(
+                    text = stringResource(R.string.usb_active_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             Text(
-                text = stringResource(if (status.running) R.string.stop_ap else R.string.start_ap),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = content
+                text = stringResource(R.string.usb_active_subtitle, "$iface -> $upstream"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val detail = buildList {
+                status.usbGw?.let { add("GW $it") }
+                add(stringResource(if (status.usbTtl) R.string.usb_ttl_active else R.string.usb_ttl_off))
+            }.joinToString(" • ")
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontFamily = JetBrainsMono
             )
         }
     }

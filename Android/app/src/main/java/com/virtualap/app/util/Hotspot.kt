@@ -75,6 +75,26 @@ object Hotspot {
         }
     }
 
+    fun startUsbOnly(cfg: APConfig): Job? {
+        if (phase != Phase.IDLE) return null
+        enterPhase(Phase.STARTING)
+        actionLogs.clear()
+        return scope.launch {
+            if (!APManager.startUsbOnly(cfg, logger)) logFailure()
+            settle()
+        }
+    }
+
+    fun stopUsbOnly(): Job? {
+        if (phase != Phase.IDLE) return null
+        enterPhase(Phase.STOPPING)
+        actionLogs.clear()
+        return scope.launch {
+            if (!APManager.stopUsbOnly(logger)) logFailure()
+            settle()
+        }
+    }
+
     /** Re-read status; only a real change fans out to the tile and the
      *  notification, so the screen's 3 s poll cannot ping-pong with the tile. */
     suspend fun refresh(): APStatus {

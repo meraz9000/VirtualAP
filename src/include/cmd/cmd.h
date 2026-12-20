@@ -11,6 +11,8 @@
 
 int cmd_start(struct vap_opts *o);
 int cmd_stop(struct vap_opts *o);
+int cmd_usb_start(struct vap_opts *o);
+int cmd_usb_stop(struct vap_opts *o);
 
 /* status.c */
 
