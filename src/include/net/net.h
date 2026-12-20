@@ -220,5 +220,6 @@ bool bpf_ttl_supported(void);
 int bpf_ttl_apply(const char *ifname, uint8_t target);
 bool bpf_ttl_present(const char *ifname);
 void bpf_ttl_clear(const char *ifname);
+void bpf_tether_offload_clear(const char *ifname);
 
 #endif

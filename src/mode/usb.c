@@ -178,9 +178,8 @@ static void clear_usb_ttl_all(void) {
   closedir(d);
 }
 
-/* True if iface already holds an IPv4 address other than ours (meaning
- * Android's native Tethering service owns DHCP/NAT on it). */
-static bool iface_has_other_ip4(const char *name, const char *ours) {
+/* Read iface's first IPv4 address into out. Returns true when found. */
+static bool iface_get_ip4(const char *name, char out[INET_ADDRSTRLEN]) {
   struct ifaddrs *ifap = NULL;
   if (getifaddrs(&ifap) < 0)
     return false;
@@ -189,15 +188,45 @@ static bool iface_has_other_ip4(const char *name, const char *ours) {
     if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET ||
         strcmp(p->ifa_name, name))
       continue;
-    char ip[INET_ADDRSTRLEN];
     const struct sockaddr_in *sin = (const struct sockaddr_in *)p->ifa_addr;
-    if (inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip)) && strcmp(ip, ours)) {
+    if (inet_ntop(AF_INET, &sin->sin_addr, out, INET_ADDRSTRLEN)) {
       found = true;
       break;
     }
   }
   freeifaddrs(ifap);
   return found;
+}
+
+/* True if iface already holds an IPv4 address other than ours (meaning
+ * Android's native Tethering service owns DHCP on it). */
+static bool iface_has_other_ip4(const char *name, const char *ours) {
+  char ip[INET_ADDRSTRLEN];
+  return iface_get_ip4(name, ip) && strcmp(ip, ours) != 0;
+}
+
+/* Route an Android-tethered USB interface (ncm0/usb0/rndis0) through VirtualAP's
+ * normal upstream (v4-wwan2 / VPN) instead of Android's carrier DUN APN. */
+static void usb_reroute_apply(struct nl *nl, const struct vap_opts *o,
+                              const struct upstream *up,
+                              const struct usb_tether *u) {
+  bpf_tether_offload_clear(u->iface);
+  /* Disable IPv6 on the USB tether iface so clients do not leak IPv6 traffic
+   * over Android's carrier DUN IPv6 uplink (wwan4/wwan5). */
+  conf6_set(u->iface, "disable_ipv6", "1");
+  struct route main_rt = {AF_INET,       u->net.net,    u->iface,      u->net.gw,
+                          RT_TABLE_MAIN, RTPROT_STATIC, RT_SCOPE_LINK};
+  route_replace(nl, &main_rt);
+  struct route local_rt = main_rt;
+  local_rt.table = ANDROID_LOCAL_NETWORK_TABLE;
+  route_replace(nl, &local_rt);
+  usb_rules_add(nl, up, u);
+  if (ipt_rules_present(AF_INET, u->iface, u->net.net) == 0) {
+    ipt_forward_accept(AF_INET, u->iface, true);
+    ipt_masquerade(AF_INET, u->net.net, true);
+  }
+  if (!strcmp(o->ttl_fix, "1") && !bpf_ttl_present(u->iface))
+    bpf_ttl_apply(u->iface, 65);
 }
 
 void usb_setup(struct nl *nl, const struct vap_opts *o,
@@ -231,12 +260,18 @@ void usb_setup(struct nl *nl, const struct vap_opts *o,
     return;
 
   if (iface_has_other_ip4(u->iface, u->net.gw)) {
-    if (!strcmp(o->ttl_fix, "1") && bpf_ttl_apply(u->iface, 65) == 0)
+    char cur_ip[INET_ADDRSTRLEN];
+    if (iface_get_ip4(u->iface, cur_ip) && subnet_from_gw(cur_ip, &u->net)) {
+      u->rerouted = true;
+      usb_reroute_apply(nl, o, up, u);
+      vap_log("  USB     : %s (%s, bypassing carrier DUN via %s%s)", u->iface,
+              u->net.gw, up->table ? up->iface : "pending",
+              !strcmp(o->ttl_fix, "1") ? " + eBPF TTL fix" : "");
+    } else if (!strcmp(o->ttl_fix, "1") && bpf_ttl_apply(u->iface, 65) == 0) {
       vap_log("  USB     : %s (Android USB tethering active, eBPF TTL fix "
               "attached)",
               u->iface);
-    else
-      vap_log("  USB     : %s (Android USB tethering active)", u->iface);
+    }
     return;
   }
 
@@ -272,11 +307,11 @@ void usb_setup(struct nl *nl, const struct vap_opts *o,
 }
 
 void usb_save(const struct usb_tether *u, struct state *st) {
-  if (!u->managed || !*u->iface)
+  if ((!u->managed && !u->rerouted) || !*u->iface)
     return;
   state_set(st, "usb_iface", u->iface);
   state_set(st, "usb_gw", u->net.gw);
-  state_set(st, "usb_managed", "1");
+  state_set(st, "usb_managed", u->managed ? "1" : "0");
 }
 
 void usb_teardown(struct nl *nl, const struct state *st) {
@@ -316,7 +351,7 @@ void usb_teardown(struct nl *nl, const struct state *st) {
 
 void usb_upstream_update(struct nl *nl, const struct upstream *up,
                          const struct usb_tether *u) {
-  if (!u->managed || !*u->iface)
+  if ((!u->managed && !u->rerouted) || !*u->iface)
     return;
   rule_del_prio(nl, AF_INET, PRIO_USB_FROM);
   if (up->table > 0) {
@@ -335,6 +370,8 @@ void usb_ensure(struct nl *nl, const struct vap_opts *o,
       ipt_forward_accept(AF_INET, u->iface, true);
       ipt_masquerade(AF_INET, u->net.net, true);
     }
+  } else if (u->rerouted && *u->iface && if_nametoindex(u->iface)) {
+    usb_reroute_apply(nl, o, up, u);
   }
   if (!strcmp(o->ttl_fix, "1"))
     attach_usb_ttl_all();
@@ -506,12 +543,9 @@ int usb_only_start(struct vap_opts *o) {
   struct state st = {0};
   char buf[32];
   state_set(&st, "usb_iface", u.iface);
-  if (u.managed) {
+  if (u.managed || u.rerouted)
     state_set(&st, "usb_gw", u.net.gw);
-    state_set(&st, "usb_managed", "1");
-  } else {
-    state_set(&st, "usb_managed", "0");
-  }
+  state_set(&st, "usb_managed", u.managed ? "1" : "0");
   state_set(&st, "upstream", uo.upstream);
   snprintf(buf, sizeof(buf), "%d", up.table);
   state_set(&st, "upstream_table", buf);

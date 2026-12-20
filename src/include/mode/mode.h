@@ -206,7 +206,8 @@ void rules_del_upstream(struct nl *nl);
 struct usb_tether {
   char iface[IF_NAMESIZE];
   struct subnet net;
-  bool managed; /* true when VirtualAP owns USB gadget, DHCP and NAT */
+  bool managed;  /* true when VirtualAP owns USB gadget, DHCP and NAT */
+  bool rerouted; /* true when Android owns DHCP but VirtualAP reroutes past DUN */
 };
 
 void usb_setup(struct nl *nl, const struct vap_opts *o,

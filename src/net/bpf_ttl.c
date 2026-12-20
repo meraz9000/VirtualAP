@@ -300,3 +300,29 @@ void bpf_ttl_clear(const char *ifname) {
   filter_del(&nl, idx);
   nl_close(&nl);
 }
+
+/* Remove Android Tethering's BPF offload ingress filters (pref 2 IPv6, pref 3
+ * IPv4) on a USB tether interface so packets enter Linux routing (where our
+ * pref 7011 rule sends them via the phone's normal APN / VPN instead of the
+ * carrier DUN APN). */
+void bpf_tether_offload_clear(const char *ifname) {
+  unsigned idx = if_nametoindex(ifname);
+  if (!idx)
+    return;
+  struct nl nl;
+  if (nl_open(&nl) < 0)
+    return;
+  static const struct {
+    uint32_t prio;
+    uint16_t proto;
+  } targets[] = {{2u, ETH_P_IPV6}, {3u, ETH_P_IP}};
+  for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
+    struct nl_req r;
+    uint32_t info = TC_H_MAKE(targets[i].prio << 16, htons(targets[i].proto));
+    tc_init(&r, RTM_DELTFILTER, 0, idx, 1u,
+            TC_H_MAKE(TC_H_CLSACT, TC_H_MIN_INGRESS), info);
+    nl_attr_str(&r, TCA_KIND, "bpf");
+    nl_talk(&nl, &r);
+  }
+  nl_close(&nl);
+}
