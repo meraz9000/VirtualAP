@@ -13,6 +13,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -31,6 +32,8 @@
 #define BEAT_MS 3000
 /* Known IPv6 clients are re-installed and pruned every 20 beats. */
 #define REFRESH_BEATS 20
+/* Turn off the AP after 5 minutes with no connected devices. */
+#define IDLE_TIMEOUT_MS (5LL * 60 * 1000)
 
 static long long now_ms(void) {
   struct timespec ts;
@@ -125,7 +128,7 @@ static void run(const struct vap_opts *o, struct routed *r, int ev, int sig,
     _exit(1);
   close(ready);
 
-  long long beat = now_ms(), due = 0, first = 0;
+  long long beat = now_ms(), due = 0, first = 0, idle_since = 0;
   int beats = 0;
   for (;;) {
     long long t = now_ms(), until = beat + BEAT_MS;
@@ -172,6 +175,25 @@ static void run(const struct vap_opts *o, struct routed *r, int ev, int sig,
         if (++beats % REFRESH_BEATS == 0)
           v6disc_refresh();
         v6disc_ping(v6);
+      }
+      if (!strcmp(o->auto_off, "1")) {
+        bool active = hostapd_clients() > 0 ||
+                      (r && *r->usb.iface && usb_client_connected(r->usb.iface));
+        if (active) {
+          idle_since = 0;
+        } else {
+          if (!idle_since)
+            idle_since = t;
+          if (t - idle_since >= IDLE_TIMEOUT_MS) {
+            vap_log("No devices connected for 5 minutes - stopping AP to save "
+                    "battery.");
+            if (fork() == 0) {
+              execl(VAP_BIN "/virtualap", "virtualap", "stop", (char *)NULL);
+              _exit(127);
+            }
+            break;
+          }
+        }
       }
     }
   }

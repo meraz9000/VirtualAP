@@ -222,6 +222,7 @@ void usb_ensure(struct nl *nl, const struct vap_opts *o,
 int usb_only_start(struct vap_opts *o);
 void usb_only_stop(void);
 bool usb_status(char iface[IF_NAMESIZE], char gw[16], bool *ttl);
+bool usb_client_connected(const char *iface);
 
 /* What a running routed AP was set up with, for the monitor to keep right. */
 struct routed {

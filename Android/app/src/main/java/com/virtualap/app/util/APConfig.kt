@@ -20,6 +20,7 @@ data class APConfig(
     val pmf: Boolean = false,        // Protected Management Frames (wpa2 only)
     val ttlFix: Boolean = false,     // forwarded packets leave with TTL 64
     val ipv6: Boolean = true,        // IPv6 for clients: NAT66, or the upstream's /64
+    val autoOff: Boolean = false,    // stop AP/USB after 5 min with no connected devices
     val containerMode: Boolean = false,
     val containerName: String = "",
     val macMode: String = "random",  // random | persistent | static, managed mode only
@@ -61,6 +62,7 @@ data class APConfig(
         "PMF" to pmf.flag(),
         "TTL_FIX" to ttlFix.flag(),
         "IPV6" to ipv6.flag(),
+        "AUTO_OFF" to autoOff.flag(),
         "CONTAINER" to if (containerMode) containerName else "",
         "GW_MAC" to if (macMode == "random") "" else gatewayMac,
         "MAC_MODE" to macMode
@@ -98,6 +100,7 @@ data class APConfig(
                 pmf = bool("PMF", defaults.pmf),
                 ttlFix = bool("TTL_FIX", defaults.ttlFix),
                 ipv6 = bool("IPV6", defaults.ipv6),
+                autoOff = bool("AUTO_OFF", defaults.autoOff),
                 containerMode = container.isNotEmpty(),
                 containerName = container,
                 // A file from before MAC_MODE: a kept MAC is what persistent means.

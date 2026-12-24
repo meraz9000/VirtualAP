@@ -31,6 +31,7 @@
 #define USB_DNSMASQ_LOG VAP_BASE "/logs/usb-dnsmasq.log"
 #define USB_MONITOR_PID VAP_RUN "/usb-monitor.pid"
 #define USB_IP_FORWARD "/proc/sys/net/ipv4/ip_forward"
+#define USB_IDLE_TIMEOUT_MS (5LL * 60 * 1000)
 #define SVC_BIN "/system/bin/svc"
 
 static bool is_usb_iface(const char *name) {
@@ -45,6 +46,14 @@ static bool iface_oper_up(const char *name) {
     return false;
   unsigned flags = 0;
   return sscanf(buf, "%x", &flags) == 1 && (flags & IFF_UP);
+}
+
+bool usb_client_connected(const char *iface) {
+  if (!iface || !*iface)
+    return false;
+  char path[96], buf[16];
+  snprintf(path, sizeof(path), "/sys/class/net/%s/carrier", iface);
+  return read_file(path, buf, sizeof(buf)) > 0 && buf[0] == '1';
 }
 
 /* First USB tether interface present in /sys/class/net, preferring ncm*. */
@@ -433,6 +442,7 @@ static int usb_monitor_spawn(const struct vap_opts *o,
 
     struct upstream cur_up = *up;
     struct usb_tether cur_u = *u;
+    long long idle_since = 0;
     for (;;) {
       struct pollfd p = {sig, POLLIN, 0};
       int r = poll(&p, 1, 3000);
@@ -457,6 +467,27 @@ static int usb_monitor_spawn(const struct vap_opts *o,
       if (read_file(USB_IP_FORWARD, fwd, sizeof(fwd)) > 0 && strcmp(fwd, "1"))
         write_file(USB_IP_FORWARD, "1");
       usb_ensure(&nl, o, &cur_up, &cur_u);
+      if (!strcmp(o->auto_off, "1")) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        long long t = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+        if (usb_client_connected(cur_u.iface)) {
+          idle_since = 0;
+        } else {
+          if (!idle_since)
+            idle_since = t;
+          if (t - idle_since >= USB_IDLE_TIMEOUT_MS) {
+            vap_log("No USB device connected for 5 minutes - stopping USB "
+                    "tethering to save battery.");
+            if (fork() == 0) {
+              execl(VAP_BIN "/virtualap", "virtualap", "usb-stop",
+                    (char *)NULL);
+              _exit(127);
+            }
+            break;
+          }
+        }
+      }
     }
     nl_close(&nl);
     unlink(USB_MONITOR_PID);

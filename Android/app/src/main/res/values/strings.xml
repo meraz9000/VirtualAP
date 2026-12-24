@@ -121,6 +121,8 @@
     <string name="usb_active_subtitle">Wi-Fi hotspot off • %1$s</string>
     <string name="usb_ttl_active">TTL fix active (eBPF)</string>
     <string name="usb_ttl_off">TTL fix off</string>
+    <string name="auto_off_label">Auto-off when idle</string>
+    <string name="auto_off_desc">Turn off Wi-Fi hotspot or USB tethering automatically if no device is connected for 5 minutes</string>
     <string name="gateway_mac_label">Gateway MAC</string>
     <!-- Gateway MAC, a new random address on every start -->
     <string name="mac_mode_random">Random every start</string>

@@ -103,6 +103,7 @@ object APManager {
             add("-o"); add(Backend.quote(cfg.upstream))
             add("-V"); add(if (cfg.followVpn) "1" else "0")
             add("-T"); add(if (cfg.ttlFix) "1" else "0")
+            add("-I"); add(if (cfg.autoOff) "1" else "0")
             if (cfg.dnsServers.isNotBlank()) {
                 add("-d"); add(Backend.quote(cfg.dnsServers))
             }

@@ -833,6 +833,15 @@ private fun AdvancedCard(vm: APViewModel) {
             icon = Icons.Default.SwapVert
         )
 
+        ToggleCard(
+            title = stringResource(R.string.auto_off_label),
+            description = stringResource(R.string.auto_off_desc),
+            checked = vm.config.autoOff,
+            onCheckedChange = { vm.config = vm.config.copy(autoOff = it) },
+            enabled = editable && !status.usbRunning,
+            icon = Icons.Default.Timer
+        )
+
         // Routed mode only: in managed mode the container owns the LAN, IPv6 included.
         if (!vm.config.containerMode) {
             ToggleCard(

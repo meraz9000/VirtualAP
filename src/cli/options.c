@@ -58,6 +58,10 @@ const struct vap_key vap_keys[] = {
      "private prefix when the kernel can, else the upstream's\n"
      "own /64 with an NDP proxy. Routed mode only.",
      0},
+    {'I', "AUTO_OFF", F(auto_off), "0", "<0|1>",
+     "Auto-off when idle: stop AP or USB tethering if no\n"
+     "device is connected for 5 minutes (0=off [default], 1=on).",
+     0},
     {'K', "CONTAINER", F(container), "", "<container>",
      "Managed mode: hand the AP's LAN to a Droidspaces\n"
      "container (it owns DHCP/DNS/NAT). Disables -o/-g/-d.",
@@ -161,7 +165,7 @@ void print_usage(const char *prog) {
          "\nstart options:\n",
          prog, prog, prog, prog, prog, prog, prog, prog);
   /* Start order, the one people read, not ap.conf's. */
-  static const char order[] = "spoVUbcWgdwHAMKmT6";
+  static const char order[] = "spoVUbcWgdwHAMKmT6I";
   for (const char *f = order; *f; f++) {
     const struct vap_key *k = by_flag(*f);
     if (!k)
