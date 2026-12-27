@@ -177,6 +177,7 @@ void routed_teardown(const struct vap_opts *o) {
       !subnet_from_gw(GW_DEFAULT, &net))
     return;
   vap_log("Bringing down %s and reverting settings...", AP_IFACE);
+  ap_wifi_tune(false);
   ap_daemons_stop();
   ttl_clear();
   bpf_ttl_clear(AP_IFACE);
@@ -256,6 +257,7 @@ int routed_start(struct vap_opts *o, const struct subnet *lan,
     vap_log("  IPv6    : off");
 
   ap_ttl(o, net.net, v6.mode ? v6.net : NULL, 1);
+  ap_wifi_tune(true);
   /* A stop that came during the last steps is still a stop. */
   if (ap_interrupted()) {
     routed_teardown(o);

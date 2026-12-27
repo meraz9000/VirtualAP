@@ -526,6 +526,7 @@ int managed_start(const struct vap_opts *o, const struct subnet *lan) {
   /* The container NATs the clients, so their traffic reaches the host from
    * Droidspaces' own NAT subnets. */
   ap_ttl(o, DS_NAT_NET, DS_NAT_NET6, 2);
+  ap_wifi_tune(true);
   /* A stop that came during the last steps is still a stop. */
   if (ap_interrupted()) {
     managed_teardown(o->container);
@@ -536,6 +537,7 @@ int managed_start(const struct vap_opts *o, const struct subnet *lan) {
 
 void managed_teardown(const char *container) {
   vap_log("Tearing down managed (bridged) AP...");
+  ap_wifi_tune(false);
   ap_daemons_stop();
   ttl_clear();
   bpf_ttl_clear(AP_IFACE);

@@ -93,6 +93,9 @@ int ap_state_save(struct state *st, const struct vap_opts *o,
  * routed mode, 2 in managed mode), used by the eBPF fallback on ap0 ingress. */
 void ap_ttl(const struct vap_opts *o, const char *src4, const char *src6,
             uint8_t hops);
+/* Pause Android wlan0 background scans, enable Wi-Fi low-latency mode, and
+ * keep Broadcom dhdpcie out of PCIe runtime suspend while ap0 is active. */
+void ap_wifi_tune(bool enable);
 
 /* SIGINT and SIGTERM are held for the whole start and looked at between
  * steps, so a start told to stop always tears down and never leaves

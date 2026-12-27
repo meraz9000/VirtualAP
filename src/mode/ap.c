@@ -4,6 +4,7 @@
 #include "mode/mode.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <limits.h>
 #include <net/if.h>
 #include <net/if_arp.h>
@@ -410,6 +411,46 @@ void ap_ttl(const struct vap_opts *o, const char *src4, const char *src6,
   }
   vap_warn("TTL fix is not available: the kernel lacks both xt_HL and eBPF "
            "tc cls_bpf. Continuing without it.");
+}
+
+static void wifi_pcie_pm(const char *mode) {
+  DIR *d = opendir("/sys/bus/pci/devices");
+  if (!d)
+    return;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    if (e->d_name[0] == '.' || strlen(e->d_name) > 31)
+      continue;
+    char drv[96], link[128];
+    snprintf(drv, sizeof(drv), "/sys/bus/pci/devices/%.31s/driver", e->d_name);
+    ssize_t n = readlink(drv, link, sizeof(link) - 1);
+    if (n <= 0)
+      continue;
+    link[n] = '\0';
+    const char *base = strrchr(link, '/');
+    base = base ? base + 1 : link;
+    if (strcmp(base, "dhdpcie") != 0)
+      continue;
+    char pwr[96];
+    snprintf(pwr, sizeof(pwr), "/sys/bus/pci/devices/%.31s/power/control",
+             e->d_name);
+    write_file(pwr, mode);
+  }
+  closedir(d);
+}
+
+void ap_wifi_tune(bool enable) {
+  wifi_pcie_pm(enable ? "on" : "auto");
+  const char *const scan_argv[] = {
+      "/system/bin/cmd", "wifi", "enable-scanning",
+      enable ? "disabled" : "enabled", NULL};
+  const char *const ll_argv[] = {
+      "/system/bin/cmd", "wifi", "force-low-latency-mode",
+      enable ? "enabled" : "disabled", NULL};
+  run_quiet(scan_argv);
+  run_quiet(ll_argv);
+  if (enable)
+    vap_log("  Radio   : background scans paused, low-latency & PCIe awake");
 }
 
 void ap_hold_signals(void) {
